@@ -140,6 +140,13 @@ CREATE TABLE IF NOT EXISTS collection_sessions (
  token_hash TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id), display_name TEXT NOT NULL,
  expires_at TEXT NOT NULL, created_at TEXT NOT NULL
 );
+-- Invites are signed links that grant a family session: whoever holds one can
+-- join the library without typing the family passphrase. The token lives only
+-- in the URL fragment, is stored hashed here, and can be revoked individually.
+CREATE TABLE IF NOT EXISTS invites (
+ id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, created_by TEXT NOT NULL,
+ expires_at TEXT NOT NULL, revoked_at TEXT, use_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS submission_items (
  id TEXT PRIMARY KEY, collection_id TEXT NOT NULL REFERENCES collections(id), session_hash TEXT NOT NULL,
  contributor TEXT NOT NULL, message TEXT NOT NULL DEFAULT '', name TEXT NOT NULL,

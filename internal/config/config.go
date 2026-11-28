@@ -32,16 +32,18 @@ type Config struct {
 	S3UsePathStyle   bool
 	Production       bool
 
-	ReadSignTTL        time.Duration
-	UploadSignTTL      time.Duration
-	FamilySessionTTL   time.Duration
-	AdminSessionTTL    time.Duration
-	MultipartPartSize  int64
-	MaxUploadSize      int64
-	DownloadPartSize   int64
-	DownloadRetention  time.Duration
-	WorkerInterval     time.Duration
-	CollectionLinkTTL  time.Duration
+	ReadSignTTL       time.Duration
+	UploadSignTTL     time.Duration
+	FamilySessionTTL  time.Duration
+	AdminSessionTTL   time.Duration
+	MultipartPartSize int64
+	MaxUploadSize     int64
+	DownloadPartSize  int64
+	DownloadRetention time.Duration
+	WorkerInterval    time.Duration
+	// InviteTTL is how long a family invite link keeps working. The link grants
+	// a family session, so it must expire on its own and stay revocable.
+	InviteTTL          time.Duration
 	LoginMaxAttempts   int
 	LoginBlockDuration time.Duration
 
@@ -106,7 +108,7 @@ func Load() (Config, error) {
 		DownloadPartSize:     size(get, "DOWNLOAD_PART_SIZE", 500<<20),
 		DownloadRetention:    duration(get, "DOWNLOAD_RETENTION", 24*time.Hour),
 		WorkerInterval:       duration(get, "WORKER_INTERVAL", 2*time.Second),
-		CollectionLinkTTL:    duration(get, "COLLECTION_SESSION_TTL", 7*24*time.Hour),
+		InviteTTL:            duration(get, "INVITE_TTL", 30*24*time.Hour),
 		LoginMaxAttempts:     integer(get, "LOGIN_MAX_ATTEMPTS", 10),
 		LoginBlockDuration:   duration(get, "LOGIN_BLOCK_DURATION", 5*time.Minute),
 		DedupEnabled:         boolean(get, "DEDUP_ENABLED", true),
