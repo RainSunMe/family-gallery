@@ -84,7 +84,7 @@ so do not use them for authorization.
 | `cmd/server` | Entry point, config, graceful shutdown |
 | `internal/config` | Every environment variable and production validation |
 | `internal/database` | Schema and migrations |
-| `internal/httpapi` | Routes, auth, albums, collections, uploads, downloads, dedup, trash |
+| `internal/httpapi` | Routes, auth, albums, invites, shares, uploads, downloads, dedup, trash |
 | `internal/i18n` | Backend message catalogue |
 | `internal/storage` | Generic S3 adapter: signing, multipart, HEAD, Copy, Delete |
 | `web/src/lib` | API client, i18n, hashing, decoding, identity |

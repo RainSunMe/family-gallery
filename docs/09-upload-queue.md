@@ -637,10 +637,11 @@ iOS 从相册取回的 `File.lastModified` 可能是导出时间，因此匹配�
 
 | 场景 | 组件 |
 | --- | --- |
-| 家庭成员批量上传 | **新队列页** `UploadQueue.tsx` + `UploadSourceDialog.tsx` |
-| 访客收集（`batch_limit` 20） | 保留 `UploadDialog` + `GuestUploadButton`，串行可接受 |
+| 家庭成员批量上传 | **队列页** `UploadQueue.tsx` + `UploadSourceDialog.tsx` |
 
-访客页不引入队列，避免把 IndexedDB/续传复杂度扩散到访客路径。
+> **2026-11-29 更新**：照片收集（guest collection）已移除。分享链接只读，上传是
+> 家庭成员能力，所以上传通道只剩一条（`/api/v1/uploads`），队列不再需要访客作用
+> 域。老的 `/guest/collect/{id}` 链接在升级时会被改写成同 id 的只读分享。
 
 ### 9.9 移动端差异
 
@@ -999,6 +1000,8 @@ src/lib/queue/runner.test.ts        9 passed
 `UploadDialog`（选相册的旧上传弹窗）自 P1-c 起已无任何引用 —— 家庭端改用
 `UploadSourceDialog`，访客端只用 `GuestUploadButton`。文件因此只剩访客按钮，已重命名为
 `web/src/components/GuestUploadButton.tsx`，唯一引用同步更新。
+
+> 2026-11-29：`GuestUploadButton.tsx` 本身已随照片收集功能一起删除。
 删除前后生产包体积一致（551.69 kB），印证它本来就被 tree-shaking 掉了。
 
 ## 20. 侧栏分组修正（2026-11-24）

@@ -9,7 +9,7 @@
 **A private family photo album you host yourself.** Built with Go, SQLite and any S3-compatible object storage.
 Photos never pass through the application server: browsers upload directly to your own bucket, and the backend only issues short-lived signed URLs.
 
-Not another Immich. There is no face recognition, no AI search, no mobile app and no account system — just one shared family library, invite links that let grandparents upload without signing up, and read-only links you can revoke.
+Not another Immich. There is no face recognition, no AI search, no mobile app and no account system — just one shared family library, invite links that let grandparents join and upload without a passphrase, and read-only links you can revoke.
 
 <p align="center">
   <img src="./docs/screenshots/01-albums.jpg" alt="Album list" width="820">
@@ -43,7 +43,7 @@ The whole interface is bilingual (English and Simplified Chinese). `DEFAULT_LANG
 | | |
 | --- | --- |
 | **Private storage** | Photos stay in your own bucket. The browser uploads and reads directly, so the app never relays a single byte. |
-| **Photo requests** | One invite link lets family and friends upload without signing up, and each guest only sees their own submissions. |
+| **Invite family** | One link makes someone a family member: they pick a name and can browse and upload. Links expire and can be revoked one by one. |
 | **Read-only sharing** | Album links and QR codes with an expiry you control, and a stop button for any moment. |
 | **Cloud packaging** | The server builds bounded ZIP archives that can be downloaded in parts and are cleaned up after they expire. |
 | **Small footprint** | A single container image ships the frontend and the API; one data volume is enough to run it. |
@@ -199,7 +199,7 @@ Note: a language picked in the settings dialog is stored per browser and always 
 | `ADMIN_SESSION_TTL` | `12h` |
 | `SIGNED_READ_TTL` | `5m` |
 | `SIGNED_UPLOAD_TTL` | `15m` |
-| `COLLECTION_SESSION_TTL` | `168h` |
+| `INVITE_TTL` | `720h` |
 
 ### Uploads, downloads and throttling
 
