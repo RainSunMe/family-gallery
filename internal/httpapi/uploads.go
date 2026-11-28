@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"database/sql"
 	"net/http"
 	"strings"
 	"time"
@@ -167,9 +166,6 @@ func (a *API) uploadForActor(r *http.Request, id string) (string, string, string
 	return scope, scopeID, key, uploadID, mime, size, err
 }
 func (a *API) signUploadPart(w http.ResponseWriter, r *http.Request) {
-	a.signPart(w, r, chi.URLParam(r, "uploadID"))
-}
-func (a *API) signGuestPart(w http.ResponseWriter, r *http.Request) {
 	a.signPart(w, r, chi.URLParam(r, "uploadID"))
 }
 func (a *API) signPart(w http.ResponseWriter, r *http.Request, id string) {
@@ -434,156 +430,6 @@ func (a *API) abortUpload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *API) guestCollectionSession(w http.ResponseWriter, r *http.Request) {
-	token := chi.URLParam(r, "token")
-	var input struct {
-		DisplayName string `json:"display_name"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	input.DisplayName = strings.TrimSpace(input.DisplayName)
-	if input.DisplayName == "" || len([]rune(input.DisplayName)) > 24 {
-		writeError(w, http.StatusBadRequest, "INVALID_NAME", T(r)("invalid_name"))
-		return
-	}
-	var collectionID string
-	var expires sql.NullString
-	var status string
-	err := a.db.QueryRowContext(r.Context(), `SELECT id,status,expires_at FROM collections WHERE id=?`, token).Scan(&collectionID, &status, &expires)
-	if err != nil || status != "active" || expired(expires) {
-		writeError(w, http.StatusNotFound, "COLLECTION_UNAVAILABLE", T(r)("collection_unavailable"))
-		return
-	}
-	session := randomToken()
-	expiry := time.Now().Add(a.cfg.CollectionLinkTTL)
-	if expires.Valid {
-		if t, _ := time.Parse(time.RFC3339, expires.String); t.Before(expiry) {
-			expiry = t
-		}
-	}
-	_, err = a.db.ExecContext(r.Context(), `INSERT INTO collection_sessions(token_hash,collection_id,display_name,expires_at,created_at) VALUES(?,?,?,?,?)`, tokenHash(session), collectionID, input.DisplayName, expiry.UTC().Format(time.RFC3339), now())
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{Name: "cg_collect", Value: session, Path: "/api/v1/guest/collections", HttpOnly: true, Secure: a.cfg.Production, SameSite: http.SameSiteLaxMode, MaxAge: int(a.cfg.CollectionLinkTTL.Seconds())})
-	writeJSON(w, http.StatusOK, map[string]string{"display_name": input.DisplayName, "collection_id": collectionID})
-}
-func (a *API) createGuestUpload(w http.ResponseWriter, r *http.Request) {
-	p := principal(r)
-	var status string
-	var expires sql.NullString
-	var limit int
-	if err := a.db.QueryRowContext(r.Context(), `SELECT status,expires_at,batch_limit FROM collections WHERE id=?`, p.ScopeID).Scan(&status, &expires, &limit); err != nil || status != "active" || expired(expires) {
-		writeError(w, http.StatusForbidden, "COLLECTION_CLOSED", T(r)("collection_closed"))
-		return
-	}
-	var input uploadRequest
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	mime, ok := validateUpload(input, a.cfg.MaxUploadSize)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "INVALID_FILE", T(r)("invalid_file_limit"))
-		return
-	}
-	// Guests cannot see the family library, so blocking on a duplicate here
-	// would only confuse them. The hash is recorded and the check happens when
-	// the organizer imports the submission.
-	hash, ok := validateContentHash(input.ContentHash)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "INVALID_HASH", T(r)("invalid_hash"))
-		return
-	}
-	var pending int
-	_ = a.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM upload_sessions WHERE actor_hash=? AND status='pending'`, p.Hash).Scan(&pending)
-	if pending >= limit {
-		writeError(w, http.StatusTooManyRequests, "BATCH_LIMIT", T(r)("batch_limit"))
-		return
-	}
-	id := newID()
-	key := "collections/" + p.ScopeID + "/originals/" + id + "/original"
-	_, err := a.db.ExecContext(r.Context(), `INSERT INTO upload_sessions(id,scope_type,scope_id,actor_hash,original_key,name,size,mime,width,height,message,content_hash,taken_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, "collection", p.ScopeID, p.Hash, key, input.Name, input.Size, mime, input.Width, input.Height, strings.TrimSpace(input.Message), hash, cleanTakenAt(input.TakenAt), now())
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	a.respondUpload(w, r, id, key, mime, input.Size)
-}
-func (a *API) completeGuestUpload(w http.ResponseWriter, r *http.Request) {
-	p := principal(r)
-	id := chi.URLParam(r, "uploadID")
-	_, collectionID, key, uploadID, _, size, err := a.uploadForActor(r, id)
-	if err != nil {
-		writeError(w, http.StatusConflict, "UPLOAD_NOT_FOUND", T(r)("upload_finished"))
-		return
-	}
-	var status string
-	var expires sql.NullString
-	_ = a.db.QueryRowContext(r.Context(), `SELECT status,expires_at FROM collections WHERE id=?`, collectionID).Scan(&status, &expires)
-	if status != "active" || expired(expires) {
-		writeError(w, http.StatusForbidden, "COLLECTION_CLOSED", T(r)("collection_closed"))
-		return
-	}
-	if !a.finishMultipart(w, r, key, uploadID) {
-		return
-	}
-	if err := a.store.Head(r.Context(), key, size); err != nil {
-		writeError(w, http.StatusBadRequest, "OBJECT_NOT_READY", T(r)("object_not_ready"))
-		return
-	}
-	var input uploadRequest
-	if err := a.db.QueryRowContext(r.Context(), `SELECT name,mime,width,height,message,content_hash,taken_at FROM upload_sessions WHERE id=?`, id).Scan(&input.Name, &input.Mime, &input.Width, &input.Height, &input.Message, &input.ContentHash, &input.TakenAt); err != nil {
-		a.internal(w, err)
-		return
-	}
-	thumbKey := strings.Replace(key, "/originals/", "/thumbs/", 1) + ".webp"
-	previewKey := strings.Replace(key, "/originals/", "/previews/", 1) + ".webp"
-	for _, derivedKey := range []string{thumbKey, previewKey} {
-		if err := a.store.Head(r.Context(), derivedKey, -1); err != nil {
-			writeError(w, http.StatusBadRequest, "DERIVATIVE_NOT_READY", T(r)("derivative_not_ready"))
-			return
-		}
-	}
-	tx, err := a.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(r.Context(), `INSERT INTO submission_items(id,collection_id,session_hash,contributor,message,name,original_key,preview_key,thumb_key,mime,size,width,height,content_hash,taken_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, collectionID, p.Hash, p.Name, input.Message, input.Name, key, previewKey, thumbKey, input.Mime, size, input.Width, input.Height, input.ContentHash, input.TakenAt, now()); err != nil {
-		a.internal(w, err)
-		return
-	}
-	if _, err = tx.ExecContext(r.Context(), `UPDATE upload_sessions SET status='completed' WHERE id=?`, id); err != nil {
-		a.internal(w, err)
-		return
-	}
-	if err = tx.Commit(); err != nil {
-		a.internal(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]string{"id": id, "status": "pending"})
-}
-func (a *API) guestSubmissions(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.QueryContext(r.Context(), `SELECT id,name,mime,size,width,height,thumb_key,status,created_at FROM submission_items WHERE collection_id=? AND session_hash=? ORDER BY created_at DESC`, principal(r).ScopeID, principal(r).Hash)
-	if err != nil {
-		a.internal(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]map[string]any, 0)
-	for rows.Next() {
-		var id, name, mime, thumb, status, created string
-		var size int64
-		var width, height int
-		if err := rows.Scan(&id, &name, &mime, &size, &width, &height, &thumb, &status, &created); err != nil {
-			a.internal(w, err)
-			return
-		}
-		url, _ := a.store.SignRead(r.Context(), thumb, "")
-		items = append(items, map[string]any{"id": id, "name": name, "mime": mime, "size": size, "width": width, "height": height, "url": url, "status": status, "created_at": created})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
-}
+// Guest uploads no longer exist here: a share link is read-only and adding
+// photos requires a family session. The old collection handlers were removed
+// with the feature; see legacy.go for the one-time upgrade path.

@@ -100,12 +100,9 @@ func (a *API) Routes() http.Handler {
 		r.Post("/uploads/{uploadID}/complete", a.completeUpload)
 		r.Delete("/uploads/{uploadID}", a.abortUpload)
 		r.Put("/storage/cors", a.requireAdmin(a.configureStorageCORS))
-		r.Get("/collections", a.listCollections)
-		r.Post("/collections", a.createCollection)
-		r.Get("/collections/{collectionID}", a.getCollection)
-		r.Post("/collections/{collectionID}/close", a.requireAdmin(a.closeCollection))
-		r.Post("/collections/{collectionID}/sign-read", a.signCollectionRead)
-		r.Post("/collections/{collectionID}/imports", a.requireAdmin(a.importCollection))
+		r.Post("/invites", a.requireAdmin(a.createInvite))
+		r.Get("/invites", a.requireAdmin(a.listInvites))
+		r.Delete("/invites/{token}", a.requireAdmin(a.revokeInvite))
 		r.Get("/shares", a.listShares)
 		r.Post("/shares", a.createShare)
 		r.Delete("/shares/{shareID}", a.revokeShare)
@@ -114,15 +111,10 @@ func (a *API) Routes() http.Handler {
 		r.Post("/downloads/{jobID}/cancel", a.cancelDownload)
 		r.Post("/downloads/{jobID}/sign", a.signDownload)
 	})
-	r.Post("/api/v1/guest/collections/{token}/session", a.guestCollectionSession)
-	r.Route("/api/v1/guest/collections", func(r chi.Router) {
-		r.Use(a.collectionAuth)
-		r.Get("/current", a.guestCollection)
-		r.Get("/submissions", a.guestSubmissions)
-		r.Post("/uploads", a.createGuestUpload)
-		r.Post("/uploads/{uploadID}/parts/sign", a.signGuestPart)
-		r.Post("/uploads/{uploadID}/complete", a.completeGuestUpload)
-	})
+	// Invites are public: they exist precisely because the visitor has no
+	// session yet. Both endpoints only look at the token they were given.
+	r.Get("/api/v1/invites/{token}", a.inviteInfo)
+	r.Post("/api/v1/invites/{token}/accept", a.acceptInvite)
 	r.Route("/api/v1/guest/shares/{token}", func(r chi.Router) {
 		r.Use(a.shareAuth)
 		r.Get("/album", a.guestAlbum)
@@ -277,30 +269,6 @@ func (a *API) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
-}
-func (a *API) collectionAuth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cookie, err := r.Cookie("cg_collect")
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "COLLECTION_SESSION_REQUIRED", T(r)("session_required"))
-			return
-		}
-		var p Principal
-		p.Role = "collect"
-		p.Hash = tokenHash(cookie.Value)
-		var expires string
-		err = a.db.QueryRowContext(r.Context(), `SELECT collection_id,display_name,expires_at FROM collection_sessions WHERE token_hash=?`, p.Hash).Scan(&p.ScopeID, &p.Name, &expires)
-		if err != nil {
-			writeError(w, http.StatusUnauthorized, "COLLECTION_SESSION_REQUIRED", T(r)("reopen_invite"))
-			return
-		}
-		expiry, _ := time.Parse(time.RFC3339, expires)
-		if time.Now().After(expiry) {
-			writeError(w, http.StatusUnauthorized, "COLLECTION_EXPIRED", T(r)("collection_expired"))
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey, p)))
-	})
 }
 func (a *API) shareAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

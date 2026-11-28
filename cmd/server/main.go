@@ -39,6 +39,10 @@ func main() {
 	}
 	api := httpapi.New(cfg, db, store, logger)
 	server := &http.Server{Addr: cfg.Addr, Handler: api.Routes(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second}
+	// One-time reconciliation for databases created before share links replaced
+	// collections. It is idempotent, so running it on every boot is safe; it is
+	// asynchronous because it may copy originals out of the bucket.
+	go api.MigrateLegacy(ctx)
 	go api.RunWorker(ctx)
 	go func() {
 		logger.Info("server started", "addr", cfg.Addr, "storage", "generic-s3", "bucket", cfg.S3Bucket)
