@@ -36,7 +36,7 @@ export function PageHeading({ title, description, children }: { title: string; d
   return <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}><h1 className="page-title">{title}<span className="text-accent">.</span></h1><p className="page-description">{description}</p></div><div className="flex gap-2 shrink-0 pt-3">{children}</div></div>;
 }
 
-export function AlbumsPage({ onNewAlbum }: { onNewAlbum: () => void }) {
+export function AlbumsPage({ onNewAlbum, onInvites }: { onNewAlbum: () => void; onInvites?: () => void }) {
   const t = useT();
   const { data, isLoading, error } = useQuery({ queryKey: ['albums'], queryFn: listAlbums });
   const albums = data?.items || [];
@@ -45,13 +45,13 @@ export function AlbumsPage({ onNewAlbum }: { onNewAlbum: () => void }) {
   const covers = albums.map(album => album.cover_url).filter(Boolean).slice(0, 3);
   return <div className="page">
     <PageHeading title={t('albums.title')} description={t('albums.description')} />
-    <Link to="/collections" className="collection-banner">
+    {onInvites && <button type="button" className="collection-banner" onClick={onInvites}>
       <span className="banner-copy"><span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-soft text-secondary text-[10px]"><Images className="w-3.5 h-3.5" />{t('albums.bannerBadge')}</span><strong className="block text-[24px] leading-[1.5] font-medium tracking-tight mt-3 mb-2 text-ink">{t('albums.bannerTitle')}</strong><span className="block text-secondary text-xs leading-6">{t('albums.bannerText')}</span><span className="inline-flex items-center gap-1.5 mt-4 text-ink text-xs font-medium">{t('albums.bannerCta')} <ArrowUpRight className="w-3.5 h-3.5" /></span></span>
       {covers.length > 0 && <span className="banner-collage" data-count={covers.length} aria-hidden="true">
         {covers.map((cover, index) => <span key={index} className={`collage-photo collage-slot-${index + 1}`}><img src={cover} alt="" loading="lazy" /></span>)}
         <span className="collage-note"><Heart className="w-4 h-4" /> {t('albums.bannerNote')}</span>
       </span>}
-    </Link>
+    </button>}
     <div className="flex items-center justify-between gap-3 mb-5"><div className="flex items-center gap-2.5"><h2 className="text-lg font-medium">{t('albums.mine')}</h2><span className="text-[11px] text-muted bg-soft px-2 py-0.5 rounded">{albums.length}</span></div></div>
     {isLoading ? <Loading /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('albums.loadError')} description={error.message} /> : albums.length ? <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-x-3.5 sm:gap-x-5 gap-y-7">{albums.map(album => <AlbumCard key={album.id} album={album} />)}<button className="aspect-square flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-line text-muted text-xs hover:bg-soft hover:text-ink hover:border-ink/40" onClick={onNewAlbum}><FolderPlus className="w-6 h-6" />{t('albums.createInline')}</button></div> : <Empty icon={<Images className="w-8 h-8" />} title={t('albums.emptyTitle')} description={t('albums.emptyText')} action={<button className="btn btn-primary" onClick={onNewAlbum}><Plus className="icon" />{t('nav.newAlbum')}</button>} />}
     <footer className="mt-11 pt-5 border-t border-line/70 text-[11px] text-muted">{t('albums.footer')}</footer>
@@ -60,7 +60,7 @@ export function AlbumsPage({ onNewAlbum }: { onNewAlbum: () => void }) {
          into the banner padding. The copy therefore reserves its width with
          --collage-reserve, which every breakpoint updates together with the scale:
          a transform cannot shrink an absolutely positioned element's layout box. */
-      .collection-banner{--collage-scale:1;--collage-reserve:472px;position:relative;display:flex;align-items:center;overflow:hidden;min-height:222px;padding:27px 31px;margin-bottom:33px;border:1px solid var(--color-line);border-radius:17px;background:var(--color-soft);isolation:isolate}
+      .collection-banner{--collage-scale:1;--collage-reserve:472px;position:relative;display:flex;align-items:center;overflow:hidden;min-height:222px;padding:27px 31px;margin-bottom:33px;border:1px solid var(--color-line);border-radius:17px;background:var(--color-soft);isolation:isolate;width:100%;text-align:left;cursor:pointer}
       .collection-banner:hover{border-color:var(--color-muted)}
       .banner-copy{position:relative;z-index:2;min-width:0;max-width:calc(100% - var(--collage-reserve))}
       .banner-collage{position:absolute;right:26px;top:0;bottom:0;width:440px;z-index:1;pointer-events:none;transform:scale(var(--collage-scale));transform-origin:right center}

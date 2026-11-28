@@ -86,13 +86,8 @@ export async function putBlob(url: string, body: Blob, contentType: string): Pro
  */
 const DERIVATIVE_MIME = 'image/webp';
 
-function guestPrefix(grant: UploadGrant): string {
-  return grant.key.startsWith('collections/') ? '/guest/collections' : '';
-}
-
 export type CreateSessionInput = {
-  /** Omitted for a guest collection upload, which the server scopes itself. */
-  albumID?: string;
+  albumID: string;
   name: string;
   size: number;
   mime: string;
@@ -103,27 +98,24 @@ export type CreateSessionInput = {
   takenAt?: string;
   /** file.lastModified, so a resume can match this session to a local file. */
   clientMtime?: number;
-  message?: string;
 };
 
 /** Open a server-side upload session and get presigned URLs back. */
 export async function createSession(input: CreateSessionInput): Promise<UploadGrant> {
   const body = {
-    album_id: input.albumID || '',
+    album_id: input.albumID,
     name: input.name,
     size: input.size,
     mime: input.mime,
     width: input.width,
     height: input.height,
-    message: input.message || '',
     contributor: getDisplayName(),
     content_hash: input.contentHash || '',
     allow_duplicate: !!input.allowDuplicate,
     taken_at: input.takenAt || '',
     client_mtime: input.clientMtime || 0,
   };
-  const path = input.albumID === undefined ? '/guest/collections/uploads' : '/uploads';
-  return api<UploadGrant>(path, { method: 'POST', body: JSON.stringify(body) });
+  return api<UploadGrant>('/uploads', { method: 'POST', body: JSON.stringify(body) });
 }
 
 /**
@@ -179,7 +171,7 @@ export async function sendOriginal(
       const index = number - 1;
       const start = index * partSize;
       const chunk = file.slice(start, Math.min(file.size, start + partSize));
-      const signed = await api<{ url: string }>(`${guestPrefix(grant)}/uploads/${grant.id}/parts/sign`, { method: 'POST', body: JSON.stringify({ part_number: number }) });
+      const signed = await api<{ url: string }>(`/uploads/${grant.id}/parts/sign`, { method: 'POST', body: JSON.stringify({ part_number: number }) });
       const etag = await put(signed.url, chunk, options.mime);
       const part: TransferredPart = { n: number, etag, size: chunk.size };
       parts.push(part);
@@ -210,7 +202,7 @@ export async function sendDerivatives(grant: UploadGrant, blobs: DerivativeBlobs
  * dependency on an in-memory part map that a refresh destroyed.
  */
 export async function completeSession(grant: UploadGrant): Promise<string> {
-  const result = await api<{ id: string }>(`${guestPrefix(grant)}/uploads/${grant.id}/complete`, { method: 'POST', body: '{}' });
+  const result = await api<{ id: string }>(`/uploads/${grant.id}/complete`, { method: 'POST', body: '{}' });
   return result.id;
 }
 
@@ -232,18 +224,4 @@ export async function uploadPhoto(file: File, albumID: string, options: UploadOp
   const id = await completeSession(grant);
   onProgress?.(1, 1, t('upload.done'));
   return id;
-}
-
-export async function uploadGuestPhoto(file: File, message: string, options: UploadOptions = {}, onProgress?: UploadProgress): Promise<string> {
-  const mime = resolveMime(file);
-  if (!SUPPORTED_MIME.includes(mime)) throw new Error(t('upload.pickPhoto'));
-  const blobs = await buildDerivatives(file);
-  const takenAt = await captureTimeOf(file);
-  const grant = await createSession({
-    name: file.name, size: file.size, mime, width: blobs.width, height: blobs.height,
-    contentHash: options.contentHash, takenAt: takenAt || '', clientMtime: file.lastModified, message,
-  });
-  await sendOriginal(file, grant, { mime, onProgress });
-  await sendDerivatives(grant, blobs);
-  return completeSession(grant);
 }

@@ -6,10 +6,10 @@ import { useT } from '../lib/i18n';
 
 export { PhotoViewer } from './PhotoViewer';
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onStartSelection, onOpen, origins, onSetCover, onTrash }: {
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onStartSelection, onOpen, onSetCover, onTrash }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
   onSelect: (id: string) => void; onStartSelection: (id: string) => void; onOpen: (index: number) => void;
-  origins?: Record<string, string>; onSetCover?: (photo: Photo) => void | Promise<void>;
+  onSetCover?: (photo: Photo) => void | Promise<void>;
   onTrash?: (photo: Photo) => void;
 }) {
   const t = useT();
@@ -54,10 +54,8 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onStart
       aria-pressed={selecting ? selected.has(photo.id) : undefined}>
       {urls[photo.id] ? <img src={urls[photo.id]} alt={photo.name} loading="lazy" draggable={false} /> : <span className="photo-fallback"><ImageOff className="icon" /></span>}
       {photo.mime.startsWith('video/') && <span className="photo-video-badge" aria-hidden="true"><Play className="icon" fill="currentColor" /></span>}
-      {photo.contributor && <span className="photo-contributor" title={t('grid.uploadedBy', { name: photo.contributor })}>{photo.contributor}</span>}
       <span className="photo-select-mask" aria-hidden="true" />
       <span className="photo-check"><Check /></span>
-      {origins?.[photo.id] && <span className={`photo-origin ${origins[photo.id] === t('grid.imported') ? 'is-imported' : 'is-pending'}`} title={origins[photo.id]} aria-label={origins[photo.id]}>{origins[photo.id] === t('grid.imported') ? <Check className="icon" /> : <span className="dot" aria-hidden="true" />}</span>}
     </button>)}</div>
   </section>)}
   {context && contextPhoto && <div className="photo-context" role="menu" style={{ left: context.x, top: context.y }} onPointerDown={event => event.stopPropagation()}>

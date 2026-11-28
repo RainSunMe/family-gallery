@@ -41,7 +41,7 @@ type Gesture = {
 };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', contributors }: { photos: Photo[]; initialIndex: number; onClose: () => void; guestToken?: string; contributors?: Record<string, string> }) {
+export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '' }: { photos: Photo[]; initialIndex: number; onClose: () => void; guestToken?: string }) {
   const { t, locale } = useI18n();
   const [index, setIndex] = useState(initialIndex);
   const [showInfo, setShowInfo] = useState(false);
@@ -66,7 +66,6 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', co
   const photo = photos[index];
   // Videos are played, not zoomed: the controls own every gesture over them.
   const isVideo = isVideoMime(photo.mime);
-  const contributor = contributors?.[photo.id] || photo.contributor || '';
 
   const closeInfo = useCallback(() => {
     setSheetDrag(0);
@@ -346,7 +345,6 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', co
           <div><dt>{t('viewer.fileSize')}</dt><dd>{photo.size >= 1024 * 1024 ? `${(photo.size / 1024 / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(photo.size / 1024))} KB`}</dd></div>
           <div><dt>{t('viewer.takenAt')}</dt><dd>{new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', { dateStyle: 'long', timeStyle: 'short' }).format(new Date(photo.taken_at))}</dd></div>
           <div><dt>{t('viewer.position')}</dt><dd>{t('viewer.positionValue', { index: index + 1, total: photos.length })}</dd></div>
-          {contributor && <div><dt>{t('viewer.origin')}</dt><dd>{contributor}</dd></div>}
         </dl>
         <p className="info-privacy">{t('viewer.privacy')}</p>
       </aside>

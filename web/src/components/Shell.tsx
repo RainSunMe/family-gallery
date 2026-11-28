@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Image, LayoutGrid, Inbox, Link2, FolderPlus, Settings2, Plus, ImagePlus, ArrowLeft, ArrowDownToLine, Trash2, UploadCloud, MoreHorizontal, Pencil } from 'lucide-react';
+import { Image, LayoutGrid, Link2, FolderPlus, Settings2, Plus, ImagePlus, ArrowLeft, ArrowDownToLine, Trash2, UploadCloud, MoreHorizontal, Pencil } from 'lucide-react';
 import { Brand } from './ui';
 import { DownloadDialog } from './LibraryPages';
 import { ShareDialog } from './SharingPages';
@@ -10,11 +10,11 @@ import type { Role, Album } from '../lib/api';
 import { listAlbums } from '../lib/api';
 import { useT } from '../lib/i18n';
 
-// Only the two doors that actually face family members belong under "Share with
-// family": a request link invites them to send photos in, a share link lets them
-// look at an album. The queue and the trash are views over this library's own
-// state, so they stay with the library. Creating an album is an action, not a
-// destination, and the topbar "+" menu already carries it.
+// Only the door that actually faces family members belongs under "Share with
+// family": a read-only share link lets them look at an album. Adding photos is a
+// member capability and needs no special link. The queue and the trash are views
+// over this library's own state, so they stay with the library. Creating an album
+// is an action, not a destination, and the topbar "+" menu already carries it.
 const sidebarSections: { label: string; items: { to: string; key: string; icon: typeof Image }[] }[] = [
   {
     label: 'nav.library',
@@ -28,7 +28,6 @@ const sidebarSections: { label: string; items: { to: string; key: string; icon: 
   {
     label: 'nav.sharing',
     items: [
-      { to: '/collections', key: 'nav.collections', icon: Inbox },
       { to: '/shares', key: 'nav.shares', icon: Link2 },
     ],
   },
@@ -39,13 +38,12 @@ const sidebarSections: { label: string; items: { to: string; key: string; icon: 
 const dockNavigation = [
   { to: '/photos', key: 'nav.photos', icon: Image },
   { to: '/albums', key: 'nav.albums', icon: LayoutGrid },
-  { to: '/collections', key: 'nav.collections', icon: Inbox },
   { to: '/uploads', key: 'queue.title', icon: UploadCloud },
   { to: '/shares', key: 'nav.shares', icon: Link2 },
 ];
 
-export function Shell({ children, role, albumCount, queueCount = 0, onUpload, onNewAlbum, onNewCollection, onSettings }: {
-  children: React.ReactNode; role: Role; albumCount: number; queueCount?: number; onUpload: () => void; onNewAlbum: () => void; onNewCollection: () => void; onSettings: () => void;
+export function Shell({ children, role, albumCount, queueCount = 0, onUpload, onNewAlbum, onSettings }: {
+  children: React.ReactNode; role: Role; albumCount: number; queueCount?: number; onUpload: () => void; onNewAlbum: () => void; onSettings: () => void;
 }) {
   const pathname = useRouterState({ select: state => state.location.pathname });
   const navigate = useNavigate();
@@ -59,7 +57,7 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
   const t = useT();
   const queryClient = useQueryClient();
   const { title: headerTitle, back, download, share, more } = useHeaderTitleState();
-  const active = (to: string) => pathname === to || (to === '/albums' && pathname.startsWith('/albums/')) || (to === '/collections' && pathname.startsWith('/collections/'));
+  const active = (to: string) => pathname === to || (to === '/albums' && pathname.startsWith('/albums/'));
   useEffect(() => {
     const update = () => setScrolled(window.scrollY > 2);
     update();
@@ -140,7 +138,6 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
             {creating && <div className="create-menu" role="menu">
               <button role="menuitem" onClick={() => create(onUpload)}><ImagePlus className="icon" /><span><strong>{t('nav.addPhotos')}</strong><small>{t('nav.addPhotosHint')}</small></span></button>
               <button role="menuitem" onClick={() => create(onNewAlbum)}><FolderPlus className="icon" /><span><strong>{t('nav.newAlbum')}</strong><small>{t('nav.newAlbumHint')}</small></span></button>
-              <button role="menuitem" onClick={() => create(onNewCollection)}><Inbox className="icon" /><span><strong>{t('nav.newCollection')}</strong><small>{t('nav.newCollectionHint')}</small></span></button>
             </div>}
           </div>
           {hasMore && <div className="relative topbar-more" ref={moreRef}>

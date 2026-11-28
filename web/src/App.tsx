@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
-import { createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { createRootRoute, createRoute, createRouter, redirect, RouterProvider } from '@tanstack/react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { LoaderCircle, Search } from 'lucide-react';
 import { FamilyApp, queryClient, useFamilyActions } from './FamilyApp';
 import { AlbumsPage, PhotosPage } from './components/LibraryPages';
-import { CollectionsPage, SharesPage } from './components/SharingPages';
-import { CollectionDetail } from './components/CollectionDetail';
+import { SharesPage } from './components/SharingPages';
 import { TrashPage } from './components/TrashPage';
 import { UploadQueuePage } from './components/UploadQueue';
-import { GuestCollectionPage } from './components/GuestCollectionPage';
+import { InvitePage } from './components/InvitePage';
 import { HeaderTitleProvider } from './components/HeaderTitleContext';
 import { Empty } from './components/ui';
 import { guestAlbum, guestPhotos, listAlbums } from './lib/api';
@@ -20,7 +19,7 @@ import './viewer.css';
 
 const familyRoute = createRoute({ getParentRoute: () => rootRoute, id: 'family', component: FamilyApp });
 
-function AlbumsRoute() { const actions = useFamilyActions(); return <AlbumsPage onNewAlbum={actions.onNewAlbum} />; }
+function AlbumsRoute() { const actions = useFamilyActions(); return <AlbumsPage onNewAlbum={actions.onNewAlbum} onInvites={actions.role === 'admin' ? actions.onSettings : undefined} />; }
 function PhotosRoute() { const actions = useFamilyActions(); return <PhotosPage onUpload={actions.onUpload} canTrash onTrash={actions.onTrash} onToast={actions.onToast} />; }
 function AlbumRoute() {
   const { albumID } = albumDetailRoute.useParams();
@@ -30,8 +29,6 @@ function AlbumRoute() {
   // album, so hiding the menu item only made the two disagree.
   return <PhotosPage albumID={albumID} onUpload={actions.onUpload} onShare={() => listAlbums().then(result => { const album = result.items.find(item => item.id === albumID); if (album) actions.onShare(album); })} canSetCover canEditAlbum={actions.role === 'admin'} canTrash onTrash={actions.onTrash} onDeleteAlbum={actions.role === 'admin' ? () => actions.onDeleteAlbum(albumID) : undefined} onToast={actions.onToast} />;
 }
-function CollectionsRoute() { const actions = useFamilyActions(); return <CollectionsPage onNew={actions.onNewCollection} />; }
-function CollectionRoute() { const { collectionID } = collectionDetailRoute.useParams(); const actions = useFamilyActions(); return <CollectionDetail id={collectionID} onToast={actions.onToast} />; }
 function SharesRoute() { const actions = useFamilyActions(); return <SharesPage onToast={actions.onToast} />; }
 function TrashRoute() { const actions = useFamilyActions(); return <TrashPage canPurge={actions.role === 'admin'} onToast={actions.onToast} />; }
 function UploadsRoute() {
@@ -51,23 +48,28 @@ function GuestShareRoute() {
   // sits outside the family layout, hence the provider here.
   return <HeaderTitleProvider><div className="fixed left-1/2 -translate-x-1/2 top-3 z-20 px-4 py-2 rounded-full bg-surface/80 backdrop-blur-xl border border-line text-xs text-secondary shadow-sm">{t('guest.readOnly')}</div><PhotosPage albumID={album.id} guestToken={token} guestAlbum={() => Promise.resolve(album)} guestPhotos={cursor => guestPhotos(token, album.id, cursor)} /></HeaderTitleProvider>;
 }
-function GuestCollectionRoute() { const { token } = guestCollectionRoute.useParams(); return <GuestCollectionPage token={token} />; }
-
 const rootRoute = createRootRoute();
 const albumsRoute = createRoute({ getParentRoute: () => familyRoute, path: '/', component: AlbumsRoute });
 const albumsIndexRoute = createRoute({ getParentRoute: () => familyRoute, path: '/albums', component: AlbumsRoute });
 const photosRoute = createRoute({ getParentRoute: () => familyRoute, path: '/photos', component: PhotosRoute });
 const albumDetailRoute = createRoute({ getParentRoute: () => familyRoute, path: '/albums/$albumID', component: AlbumRoute });
-const collectionsRoute = createRoute({ getParentRoute: () => familyRoute, path: '/collections', component: CollectionsRoute });
-const collectionDetailRoute = createRoute({ getParentRoute: () => familyRoute, path: '/collections/$collectionID', component: CollectionRoute });
 const sharesRoute = createRoute({ getParentRoute: () => familyRoute, path: '/shares', component: SharesRoute });
 const trashRoute = createRoute({ getParentRoute: () => familyRoute, path: '/trash', component: TrashRoute });
 const uploadsRoute = createRoute({ getParentRoute: () => familyRoute, path: '/uploads', component: UploadsRoute });
-const guestCollectionRoute = createRoute({ getParentRoute: () => rootRoute, path: '/guest/collect/$token', component: GuestCollectionRoute });
+// Invite links put their token in the fragment; the route itself stays fixed at
+// /invite so a copied URL never carries the token.
+const inviteRoute = createRoute({ getParentRoute: () => rootRoute, path: '/invite', component: InvitePage });
 const guestShareRoute = createRoute({ getParentRoute: () => rootRoute, path: '/guest/share/$token', component: GuestShareRoute });
+// Old collection links keep working: upgrades turn every collection into a
+// read-only share with the same id, so the redirect always has a target.
+const legacyCollectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/guest/collect/$token',
+  beforeLoad: ({ params }) => { throw redirect({ to: '/guest/share/$token', params: { token: params.token }, replace: true }); },
+});
 const routeTree = rootRoute.addChildren([
-  familyRoute.addChildren([albumsRoute, albumsIndexRoute, photosRoute, albumDetailRoute, collectionsRoute, collectionDetailRoute, sharesRoute, trashRoute, uploadsRoute]),
-  guestCollectionRoute, guestShareRoute,
+  familyRoute.addChildren([albumsRoute, albumsIndexRoute, photosRoute, albumDetailRoute, sharesRoute, trashRoute, uploadsRoute]),
+  inviteRoute, guestShareRoute, legacyCollectRoute,
 ]);
 const router = createRouter({ routeTree });
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }

@@ -8,14 +8,14 @@ import { Shell } from './components/Shell';
 import { Dialog, ConfirmDialog, Toast } from './components/ui';
 import { HeaderTitleProvider } from './components/HeaderTitleContext';
 import { LoginPage, SettingsDialog } from './components/AuthSettings';
-import { InviteDialog, NewCollectionDialog, ShareDialog } from './components/SharingPages';
+import { ShareDialog } from './components/SharingPages';
 import { UploadSourceDialog } from './components/UploadSourceDialog';
-import { api, createAlbum, deleteAlbum, listAlbums, listCollections, restorePhotos, trashPhotos } from './lib/api';
+import { api, createAlbum, deleteAlbum, listAlbums, restorePhotos, trashPhotos } from './lib/api';
 import { useT } from './lib/i18n';
 import { useActiveQueueCount, useCompletedTick } from './lib/queue/store';
 import { start as startQueue, rebindSource } from './lib/queue/runner';
 import { canPickDirectory, DirectorySource, FileListSource, pickDirectory, pickFilesDialog } from './lib/queue/source';
-import type { Album, Collection, Role } from './lib/api';
+import type { Album, Role } from './lib/api';
 import './index.css';
 
 export function FamilyApp() {
@@ -23,10 +23,8 @@ export function FamilyApp() {
   const [role, setRole] = useState<Role | null | 'loading'>('loading');
   const [albums, setAlbums] = useState<Album[]>([]);
   const [newAlbum, setNewAlbum] = useState(false);
-  const [newCollection, setNewCollection] = useState(false);
   const [upload, setUpload] = useState(false);  const [settings, setSettings] = useState(false);
   const [shareAlbum, setShareAlbum] = useState<Album | null>(null);
-  const [invite, setInvite] = useState<Collection | null>(null);
   const [search, setSearch] = useState(false);
   // Photos waiting for the confirmation step. Moving to the trash is reversible,
   // but there is no per-user history, so it always asks first.
@@ -125,14 +123,12 @@ export function FamilyApp() {
   if (role === 'loading') return <main className="min-h-dvh grid place-items-center"><LoaderCircle className="w-7 h-7 animate-spin text-accent" /></main>;
   if (!role) return <LoginPage onLogin={value => { setRole(value); client.clear(); }} />;
   const initialAlbum = path.startsWith('/albums/') ? path.split('/').pop() || albums[0]?.id || '' : albums[0]?.id || '';
-  return <HeaderTitleProvider><Shell role={role} albumCount={albums.length} queueCount={activeQueue} onUpload={() => setUpload(true)} onNewAlbum={() => setNewAlbum(true)} onNewCollection={() => setNewCollection(true)} onSettings={() => setSettings(true)}>
-    <FamilyActionsContext.Provider value={{ role, onUpload: () => setUpload(true), onNewAlbum: () => setNewAlbum(true), onNewCollection: () => setNewCollection(true), onShare: setShareAlbum, onTrash: requestTrash, onDeleteAlbum: deleteWholeAlbum, onReattach: reattach, onToast: notify }}>
+  return <HeaderTitleProvider><Shell role={role} albumCount={albums.length} queueCount={activeQueue} onUpload={() => setUpload(true)} onNewAlbum={() => setNewAlbum(true)} onSettings={() => setSettings(true)}>
+    <FamilyActionsContext.Provider value={{ role, onUpload: () => setUpload(true), onNewAlbum: () => setNewAlbum(true), onShare: setShareAlbum, onTrash: requestTrash, onDeleteAlbum: deleteWholeAlbum, onReattach: reattach, onToast: notify, onSettings: () => setSettings(true) }}>
       <Outlet />
     </FamilyActionsContext.Provider>
     {newAlbum && <NewAlbumDialog onClose={() => setNewAlbum(false)} onCreated={async album => { await refreshAlbums(); setNewAlbum(false); navigate({ to: '/albums/$albumID', params: { albumID: album.id } }); }} />}
     {upload && <UploadSourceDialog albums={albums} initialAlbum={initialAlbum} onClose={() => setUpload(false)} onQueued={() => { setUpload(false); navigate({ to: '/uploads' }); }} />}
-    {newCollection && <NewCollectionDialog albums={albums} onClose={() => setNewCollection(false)} onCreated={setInvite} />}
-    {invite && <InviteDialog collection={invite} onClose={() => setInvite(null)} />}
     {shareAlbum && <ShareDialog album={shareAlbum} onClose={() => setShareAlbum(null)} onCreated={() => client.invalidateQueries({ queryKey: ['albums'] })} />}
     {settings && <SettingsDialog role={role} dark={dark} onTheme={() => setDark(value => !value)} onClose={() => setSettings(false)} onLogout={async () => { await api('/auth/logout', { method: 'POST', body: '{}' }); setRole(null); setSettings(false); }} />}
     {search && <SearchDialog onClose={() => setSearch(false)} />}
@@ -157,9 +153,9 @@ function NewAlbumDialog({ onClose, onCreated }: { onClose: () => void; onCreated
 }
 function SearchDialog({ onClose }: { onClose: () => void }) {
   const t = useT();
-  const [term, setTerm] = useState(''); const [albums, setAlbums] = useState<Album[]>([]); const [collections, setCollections] = useState<Collection[]>([]);
-  useEffect(() => { Promise.all([listAlbums(), listCollections()]).then(([a, c]) => { setAlbums(a.items); setCollections(c.items); }); }, []);
-  const results = [...albums.filter(item => `${item.name}${item.description}`.includes(term)).map(item => ({ id: item.id, name: item.name, type: t('search.typeAlbum'), url: `/albums/${item.id}` })), ...collections.filter(item => `${item.name}${item.description}`.includes(term)).map(item => ({ id: item.id, name: item.name, type: t('search.typeCollection'), url: `/collections/${item.id}` }))];
+  const [term, setTerm] = useState(''); const [albums, setAlbums] = useState<Album[]>([]);
+  useEffect(() => { listAlbums().then(result => setAlbums(result.items)); }, []);
+  const results = albums.filter(item => `${item.name}${item.description}`.includes(term)).map(item => ({ id: item.id, name: item.name, type: t('search.typeAlbum'), url: `/albums/${item.id}` }));
   return <Dialog title={t('search.title')} description={t('search.description')} onClose={onClose}><div className="field-leading"><Search className="icon text-accent" /><input className="field" value={term} onChange={event => setTerm(event.target.value)} placeholder={t('search.placeholder')} autoFocus /></div><div className="mt-4 max-h-[340px] overflow-auto">{results.length ? results.map(result => <a key={`${result.type}-${result.id}`} href={result.url} className="flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-soft"><span className="flex-1 text-[13px]">{result.name}</span><span className="text-[11px] text-muted">{result.type}</span></a>) : <p className="text-center text-xs text-muted py-6">{t('search.empty')}</p>}</div></Dialog>;
 }
 
@@ -168,13 +164,14 @@ export type FamilyActions = {
   role: Role;
   onUpload: () => void;
   onNewAlbum: () => void;
-  onNewCollection: () => void;
   onShare: (album: Album) => void;
   onTrash: (ids: string[]) => void;
   onDeleteAlbum: (albumID: string) => void;
   /** Re-grant access to the source of a batch that survived a reload. */
   onReattach: (sessionId: string) => void;
   onToast: (message: string) => void;
+  /** Opens the settings dialog, which is where invite management lives. */
+  onSettings: () => void;
 };
 export const FamilyActionsContext = createContext<FamilyActions | null>(null);
 export const useFamilyActions = () => {
