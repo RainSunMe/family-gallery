@@ -65,7 +65,7 @@ func loadConfig(once bool) (config, error) {
 		CacheDir:        get("WORKER_CACHE_DIR", "./worker-cache"),
 		Interval:        duration(get("WORKER_POLL_INTERVAL", "45s"), 45*time.Second),
 		Batch:           integer(get("WORKER_BATCH", "40"), 40),
-		AnalyzerVersion: get("WORKER_ANALYZER_VERSION", "burst-quality-v2"),
+		AnalyzerVersion: get("WORKER_ANALYZER_VERSION", "burst-quality-v3"),
 		FaceProviderURL: get("FACE_PROVIDER_URL", ""),
 		SignVia:         get("WORKER_SIGN_VIA", "public"),
 	}
