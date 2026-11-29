@@ -63,6 +63,30 @@ docker build -t family-gallery:local .
 
 多阶段构建，产物是 `/app/web/dist`（前端）+ `/usr/local/bin/gallery`（后端）。
 
+### 1.4 快速迭代通道（不走 tag）
+
+一个 `v*` tag 要经过 GitHub Actions 的三镜像多架构构建，一轮约 10 分钟。调
+`cmd/worker` 这种秒级改动时，这个往返是唯一的瓶颈，所以有一条旁路：
+
+```bash
+scripts/quick-ship.sh app      # 构建 + 直传 + 重启相册（本机 16s 构建、43s 全链路）
+scripts/quick-ship.sh worker   # 构建 + 直传 + 重启分析节点（22s 全链路）
+scripts/quick-ship.sh face     # 1.3 GB，构建 1.6 分钟
+scripts/quick-ship.sh all
+```
+
+它**不推任何 registry**，所以不会污染发布出去的 tag。三条设计约束：
+
+| 约束 | 原因 |
+| --- | --- |
+| 镜像用 `local` tag，只用 `compose.local.yaml` 覆盖 | `publish.yml` 的 `latest` / `0.11.x` 是多架构 manifest；把单架构 amd64 推上去会把 arm64 悄悄弄坏 |
+| 远端步骤通过 `bash -s` 送 stdin，不层层套引号 | 三层引号里传 `--format` 会让 `docker ps` 收到一个位置参数 |
+| `docker save` 落盘 + `scp -J` 传输，不用管道 | `ssh a ssh b 'gunzip \| docker load'` 会丢掉镜像标签，load 成 `<none>`，compose 随后找不到要跑的名字 |
+
+**验证镜像内容**别只看 tag：`docker run --rm --entrypoint sh <img> -c 'ls /app/web/dist/assets'`。
+
+发布前仍然要回到 tag 流程，`components` 与真实版本号只在发布镜像里。
+
 ---
 
 ## 2. 运行时验证（别跳过）
