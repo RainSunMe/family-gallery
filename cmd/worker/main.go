@@ -65,7 +65,7 @@ func loadConfig(once bool) (config, error) {
 		CacheDir:        get("WORKER_CACHE_DIR", "./worker-cache"),
 		Interval:        duration(get("WORKER_POLL_INTERVAL", "45s"), 45*time.Second),
 		Batch:           integer(get("WORKER_BATCH", "40"), 40),
-		AnalyzerVersion: get("WORKER_ANALYZER_VERSION", "burst-quality-v1"),
+		AnalyzerVersion: get("WORKER_ANALYZER_VERSION", "burst-quality-v2"),
 		FaceProviderURL: get("FACE_PROVIDER_URL", ""),
 		SignVia:         get("WORKER_SIGN_VIA", "public"),
 	}
@@ -115,7 +115,7 @@ func main() {
 	client := &client{base: cfg.GalleryURL, token: cfg.Token, http: &http.Client{Timeout: 60 * time.Second}}
 	state := loadState(cfg.CacheDir)
 	worker := &runner{cfg: cfg, client: client, state: state, log: logger,
-		dirty: map[string]bool{}, links: map[string][]string{}, faceCounts: map[string]int{}}
+		dirty: map[string]bool{}, links: map[string][]linkedPerson{}, faceCounts: map[string]int{}}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -289,7 +289,7 @@ type runner struct {
 	// must be reported; links seeds centroids from the server's own rows so a
 	// fresh worker reuses existing people instead of inventing duplicates.
 	dirty      map[string]bool
-	links      map[string][]string
+	links      map[string][]linkedPerson
 	faces      []peopleEntry
 	faceCounts map[string]int
 }
@@ -380,15 +380,29 @@ func (r *runner) flush(ctx context.Context, photos []apiPhoto) error {
 	if len(analysis) == 0 && len(people) == 0 {
 		return nil
 	}
-	return r.post(ctx, resultsPayload{
+	err := r.post(ctx, resultsPayload{
 		Version: r.cfg.AnalyzerVersion, Owner: r.cfg.Owner,
 		Analysis: analysis, People: people,
 	})
+	if err != nil {
+		// Keep the faces so the next flush retries them. Losing them would leave
+		// those photos with no row at all until a full re-analysis.
+		return err
+	}
+	// Each entry has been delivered; holding it would re-send the whole library on
+	// every later batch.
+	r.faces = nil
+	return nil
 }
 
 // dedupeFaces keeps the strongest claim per (photo, person). A face can be
 // assigned to the same person twice in one photo, and the server would accept
 // both; removing them here keeps a first-run payload small.
+//
+// "Strongest" means the best cover, not the highest match score: once the
+// duplicate is gone the surviving row is also what the roster may show as the
+// person's portrait, and a confident match on a bad photograph is exactly the
+// thing the cover ranking exists to avoid.
 func dedupeFaces(entries []peopleEntry) []peopleEntry {
 	if len(entries) == 0 {
 		return nil
@@ -398,7 +412,8 @@ func dedupeFaces(entries []peopleEntry) []peopleEntry {
 	for _, entry := range entries {
 		key := entry.PhotoID + "|" + entry.PersonID
 		if existing, ok := best[key]; ok {
-			if entry.Score > existing.Score {
+			if entry.CoverScore > existing.CoverScore ||
+				(entry.CoverScore == existing.CoverScore && entry.Score > existing.Score) {
 				best[key] = entry
 			}
 			continue
@@ -485,7 +500,8 @@ func (r *runner) syncPeople(ctx context.Context) error {
 			//   suggested on an unnamed person — the machine's own guess, which a
 			//     rebuild must not inherit.
 			if link.State == "confirmed" || link.Locked || named[link.PersonID] {
-				r.links[link.PhotoID] = append(r.links[link.PhotoID], link.PersonID)
+				r.links[link.PhotoID] = append(r.links[link.PhotoID],
+					linkedPerson{PersonID: link.PersonID, BBox: link.BBox, Score: link.Score})
 			}
 		}
 		if links.NextCursor == "" {

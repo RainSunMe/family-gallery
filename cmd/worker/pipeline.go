@@ -40,12 +40,28 @@ type burstEntry struct {
 	Members     []burstMember `json:"members"`
 }
 
+// linkedPerson is a link the server already has for a photo. The box and the
+// score travel with it so a re-analysis can re-report the row without inventing
+// numbers: the score is the matcher's own from the last pass, and the box says
+// which detected face belongs to which person on a group photo.
+type linkedPerson struct {
+	PersonID string
+	BBox     string
+	Score    float64
+}
+
 type peopleEntry struct {
 	PhotoID  string  `json:"photo_id"`
 	PersonID string  `json:"person_id"`
 	Score    float64 `json:"score"`
 	BBox     string  `json:"bbox"`
 	State    string  `json:"state"`
+	// Frontal and CoverScore are what the roster uses to pick which of a person's
+	// photographs represents them. They are derived here because only this process
+	// sees the landmarks and the frame's sharpness; the server stores them and
+	// sorts on them.
+	Frontal    float64 `json:"frontal"`
+	CoverScore float64 `json:"cover_score"`
 }
 
 // analysisEntries reports only the photos this cycle measured, so a quiet poll
@@ -188,15 +204,28 @@ func (r *runner) detectFaces(ctx context.Context, photo apiPhoto, signedURL stri
 // face is matched against the roster and, failing that, a new person is claimed
 // from the server (never minted locally).
 func (r *runner) assign(photo apiPhoto, face analysis.Face, vector []float32) {
-	// Seeding: the server already says this photo belongs to someone. Add the
-	// embedding and stop — re-proposing it would just be noise.
-	for _, personID := range r.links[photo.ID] {
-		if r.state.Rejected[photo.ID+"|"+personID] {
-			continue
-		}
-		centroid := r.state.Centroids[personID]
-		centroid.PersonID = personID
-		r.state.Centroids[personID] = analysis.Merge(centroid, vector, 200)
+	// Seeding: the server already says this photo belongs to someone, so the
+	// embedding goes to that person rather than being re-proposed.
+	//
+	// The row is still reported. It used to be dropped as noise, which was true
+	// while the only payload was a similarity the server already had — but the
+	// cover ranking needs per-row frontalness and area, and those only exist
+	// here. Without reporting, a re-analysis would leave every existing link
+	// ranked by its old score forever.
+	//
+	// Which linked person the face belongs to matters for a group photo, where
+	// the server knows the photo has three people and the face is one of them.
+	// The stored box answers that directly: the same detector produced it, from
+	// the same preview, so the same face has almost the same box.
+	if link, ok := r.linkFor(photo, face); ok {
+		centroid := r.state.Centroids[link.PersonID]
+		centroid.PersonID = link.PersonID
+		r.state.Centroids[link.PersonID] = analysis.Merge(centroid, vector, 200)
+		r.faces = append(r.faces, peopleEntry{
+			PhotoID: photo.ID, PersonID: link.PersonID, Score: link.Score,
+			BBox: face.Box.String(), State: "suggested",
+			Frontal: face.Frontal, CoverScore: r.coverScore(photo, face),
+		})
 		return
 	}
 
@@ -228,6 +257,7 @@ func (r *runner) assign(photo apiPhoto, face analysis.Face, vector []float32) {
 		r.faces = append(r.faces, peopleEntry{
 			PhotoID: photo.ID, PersonID: match.PersonID, Score: match.Similarity,
 			BBox: face.Box.String(), State: "suggested",
+			Frontal: face.Frontal, CoverScore: r.coverScore(photo, face),
 		})
 		return
 	}
@@ -244,7 +274,40 @@ func (r *runner) assign(photo apiPhoto, face analysis.Face, vector []float32) {
 	r.faces = append(r.faces, peopleEntry{
 		PhotoID: photo.ID, PersonID: personID, Score: 1,
 		BBox: face.Box.String(), State: "suggested",
+		Frontal: face.Frontal, CoverScore: r.coverScore(photo, face),
 	})
+}
+
+// linkFor finds the server-side link this face belongs to, if the photo already
+// has one. It returns the link with the most overlap between its stored box and
+// this detection, and falls back to the first non-rejected link so a photo whose
+// boxes were never recorded keeps behaving exactly as before.
+func (r *runner) linkFor(photo apiPhoto, face analysis.Face) (linkedPerson, bool) {
+	var best linkedPerson
+	bestOverlap, found := 0.0, false
+	for _, link := range r.links[photo.ID] {
+		if r.state.Rejected[photo.ID+"|"+link.PersonID] {
+			continue
+		}
+		if !found {
+			best, found = link, true
+		}
+		stored, ok := parseStoredBox(link.BBox)
+		if !ok {
+			continue
+		}
+		if overlap := stored.intersection(face.Box); overlap > bestOverlap {
+			best, bestOverlap = link, overlap
+		}
+	}
+	return best, found
+}
+
+// coverScore ranks this face as a possible avatar for its person. The sharpness
+// comes from the frame the worker just measured, so no extra work is needed.
+func (r *runner) coverScore(photo apiPhoto, face analysis.Face) float64 {
+	frame := r.state.Frames[photo.ID]
+	return analysis.CoverScore(face.Frontal, frame.Quality, face.Box.W*face.Box.H)
 }
 
 func (r *runner) claimPerson() (string, error) {

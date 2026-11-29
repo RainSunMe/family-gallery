@@ -10,8 +10,12 @@ import (
 // kept; the bounding box travels back to the server so the interface can crop a
 // portrait without the main database ever storing a face image.
 type Face struct {
-	Box       Box       `json:"box"`
-	Score     float64   `json:"score"`
+	Box   Box     `json:"box"`
+	Score float64 `json:"score"`
+	// Frontal is how much the face looks at the camera, 0..1. Zero means the
+	// provider did not report it, which the cover ranking treats as unknown
+	// rather than as a profile (see CoverScore).
+	Frontal   float64   `json:"frontal"`
 	Embedding []float32 `json:"embedding"`
 }
 

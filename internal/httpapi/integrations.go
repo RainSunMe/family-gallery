@@ -16,6 +16,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -353,6 +354,12 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 			Score    float64 `json:"score"`
 			BBox     string  `json:"bbox"`
 			State    string  `json:"state"`
+			// Frontal and CoverScore decide which of a person's photographs is their
+			// portrait. Zero frontal means the worker did not report it, which is
+			// different from a profile, so it is stored as-is and interpreted by the
+			// ranking rather than here.
+			Frontal    float64 `json:"frontal"`
+			CoverScore float64 `json:"cover_score"`
 		} `json:"people"`
 	}
 	if !decodeJSONLimit(w, r, &input, maxResultsBytes) {
@@ -473,18 +480,22 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 		if state != "confirmed" && state != "rejected" {
 			state = "suggested"
 		}
-		// A rejected pair stays rejected: the worker re-proposing it after a
-		// rebuild would make the user answer the same question twice.
-		res, err := tx.ExecContext(r.Context(), `INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,locked,updated_at)
-		 SELECT ?,?,'ai',?,?,?,0,?
+		// A rejected or confirmed pair keeps the human's answer: the worker
+		// re-proposing it after a rebuild must not ask the same question twice, and
+		// must not turn an explicit confirmation back into a suggestion. Only a
+		// `suggested` row may be overwritten by a later automated pass.
+		res, err := tx.ExecContext(r.Context(), `INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,frontal,cover_score,locked,updated_at)
+		 SELECT ?,?,'ai',?,?,?,?,?,0,?
 		 WHERE EXISTS(SELECT 1 FROM photos WHERE id=?)
 		   AND EXISTS(SELECT 1 FROM people WHERE id=? AND merged_into='' AND deleted_at IS NULL)
 		 ON CONFLICT(photo_id,person_id) DO UPDATE SET
 		   score=excluded.score,bbox=excluded.bbox,
-		   state=CASE WHEN photo_people.state='rejected' THEN 'rejected' ELSE excluded.state END,
+		   frontal=excluded.frontal,cover_score=excluded.cover_score,
+		   state=CASE WHEN photo_people.state IN ('rejected','confirmed') THEN photo_people.state ELSE excluded.state END,
 		   updated_at=excluded.updated_at
 		 WHERE photo_people.locked=0`,
-			item.PhotoID, item.PersonID, state, item.Score, strings.TrimSpace(item.BBox), timestamp,
+			item.PhotoID, item.PersonID, state, item.Score, strings.TrimSpace(item.BBox),
+			clampUnit(item.Frontal), clampUnit(item.CoverScore), timestamp,
 			item.PhotoID, item.PersonID)
 		if err != nil {
 			a.internal(w, err)
@@ -596,4 +607,18 @@ func uniqueStrings(values []string) []string {
 		out = append(out, value)
 	}
 	return out
+}
+
+// clampUnit bounds a value the worker sent to 0..1. The worker is trusted to
+// compute honestly but not to be correct: a NaN or an out-of-range number would
+// corrupt a sort that the caller never sees, and a stored 1.9 would outrank every
+// legitimate row forever.
+func clampUnit(value float64) float64 {
+	if math.IsNaN(value) || value <= 0 {
+		return 0
+	}
+	if value >= 1 {
+		return 1
+	}
+	return value
 }

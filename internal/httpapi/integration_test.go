@@ -307,3 +307,78 @@ func TestMergeCanBeUndone(t *testing.T) {
 		t.Fatalf("state = %q, want confirmed", state)
 	}
 }
+
+// A re-analysis re-reports rows it already had, so that the cover ranking can
+// be refreshed. That must not turn a human confirmation back into a suggestion:
+// the whole feature rests on a human answer outliving every automated run.
+func TestReanalysedRowCannotDowngradeAConfirmation(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPerson(t, api, "pe1")
+	if code := callResults(t, api, `{"version":"v1","people":[{"photo_id":"ph1","person_id":"pe1","score":0.7,"state":"suggested"}]}`); code != http.StatusOK {
+		t.Fatalf("first write status %d", code)
+	}
+	if _, err := api.db.Exec(`UPDATE photo_people SET state='confirmed',origin='user',locked=0 WHERE photo_id='ph1' AND person_id='pe1'`); err != nil {
+		t.Fatalf("confirm row: %v", err)
+	}
+	// The worker re-reports the row to refresh its cover data, always as a
+	// suggestion, because it has no way to express "the user already said yes".
+	if code := callResults(t, api, `{"version":"v2","people":[{"photo_id":"ph1","person_id":"pe1","score":0.7,"state":"suggested","frontal":0.9,"cover_score":0.75}]}`); code != http.StatusOK {
+		t.Fatalf("second write status %d", code)
+	}
+	var state string
+	var cover float64
+	if err := api.db.QueryRow(`SELECT state,cover_score FROM photo_people WHERE photo_id='ph1' AND person_id='pe1'`).Scan(&state, &cover); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if state != "confirmed" {
+		t.Fatalf("state = %q, want the confirmation preserved", state)
+	}
+	if cover != 0.75 {
+		t.Fatalf("cover_score = %v, want the refreshed value", cover)
+	}
+}
+
+// The roster must present the best photograph of a person, not the one the
+// matcher happened to be most sure about.
+func TestCoverUsesTheBestPhotographNotTheBestMatch(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "confident", "2026-01-01T00:00:01Z")
+	seedPhoto(t, api, "good", "2026-01-01T00:00:02Z")
+	seedPerson(t, api, "pe1")
+	// The confident match is a shoulder; the lower-scoring one is a frontal
+	// portrait with a bigger, sharper face.
+	if code := callResults(t, api, `{"version":"v2","people":[
+		{"photo_id":"confident","person_id":"pe1","score":0.98,"bbox":"0.1,0.1,0.05,0.06","state":"suggested","frontal":0.1,"cover_score":0.2},
+		{"photo_id":"good","person_id":"pe1","score":0.51,"bbox":"0.2,0.2,0.2,0.25","state":"suggested","frontal":0.95,"cover_score":0.9}]}`); code != http.StatusOK {
+		t.Fatalf("write status %d", code)
+	}
+	// The roster's ordering is the expression itself; the HTTP handler around it
+	// also signs thumbnails, which is not what this test is about.
+	var coverRef string
+	if err := api.db.QueryRow(`SELECT ` + personCoverExpr + ` FROM people p WHERE p.id='pe1'`).Scan(&coverRef); err != nil {
+		t.Fatalf("resolve cover: %v", err)
+	}
+	if photoID, _, _ := strings.Cut(coverRef, "|"); photoID != "good" {
+		t.Fatalf("cover photo = %q (ref %q), want the frontal portrait", photoID, coverRef)
+	}
+}
+
+// Out-of-range numbers arrive from a worker over the network. A stored 1.9 would
+// outrank every legitimate row forever, and a NaN would make every comparison in
+// the sort false.
+func TestCoverScoreIsClampedOnWrite(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPerson(t, api, "pe1")
+	if code := callResults(t, api, `{"version":"v2","people":[{"photo_id":"ph1","person_id":"pe1","score":0.7,"state":"suggested","frontal":9.5,"cover_score":4.2}]}`); code != http.StatusOK {
+		t.Fatalf("write status %d", code)
+	}
+	var frontal, cover float64
+	if err := api.db.QueryRow(`SELECT frontal,cover_score FROM photo_people WHERE photo_id='ph1' AND person_id='pe1'`).Scan(&frontal, &cover); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if frontal != 1 || cover != 1 {
+		t.Fatalf("frontal=%v cover=%v, want both clamped to 1", frontal, cover)
+	}
+}

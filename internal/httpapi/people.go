@@ -49,16 +49,24 @@ const personPhotoCount = `(SELECT COUNT(DISTINCT pp.photo_id) FROM photo_people 
 
 // personCoverExpr resolves one person's cover as "photo_id|bbox". It is a single
 // subquery on purpose: two subqueries could pick different photos and crop one
-// photo's coordinates out of another. A cover chosen by a person wins over the
-// best-scoring face, but its own box is still preferred inside that photo, so a
+// photo's coordinates out of another. A cover chosen by a person wins over any
+// automatic pick, and its own box is still preferred inside that photo, so a
 // human choice does not lose the face position along with the photo.
+//
+// The automatic pick is ranked by cover_score, not by the match score. The match
+// score answers "how sure was the matcher", which is a different question from
+// "is this a good photograph of the person": a confident match on the back of a
+// head outranked a fine frontal portrait, and the roster filled with shoulders
+// and profiles. Rows analysed before cover_score existed carry 0 and fall back to
+// the old ordering, so an upgrade never makes the roster worse before the
+// re-analysis reaches them.
 const personCoverExpr = `COALESCE((SELECT pp.photo_id || '|' || pp.bbox FROM photo_people pp
    JOIN people owner ON owner.id=pp.person_id
    JOIN photos ph ON ph.id=pp.photo_id
    WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
      AND pp.state!='rejected' AND ph.deleted_at IS NULL
    ORDER BY (pp.photo_id = NULLIF(p.cover_photo_id,'')) DESC,
-            (pp.bbox<>'') DESC, pp.score DESC, pp.updated_at DESC LIMIT 1),'')`
+            (pp.bbox<>'') DESC, pp.cover_score DESC, pp.score DESC, pp.updated_at DESC LIMIT 1),'')`
 
 func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.updated_at,

@@ -172,6 +172,13 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 	// column name" is what lets an existing database start on a newer release.
 	for _, statement := range []string{
 		`ALTER TABLE people_merge_log ADD COLUMN moved_ids TEXT NOT NULL DEFAULT '[]'`,
+		// How good a photograph is as this person's avatar, and the property that
+		// needs a face model to compute. Separate columns rather than one opaque
+		// number: frontalness cannot be recomputed from anything else in the
+		// database, so keeping it makes a future re-weighting a query change
+		// instead of a full re-analysis of every photograph.
+		`ALTER TABLE photo_people ADD COLUMN frontal REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE photo_people ADD COLUMN cover_score REAL NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			db.Close()
