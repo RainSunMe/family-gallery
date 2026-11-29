@@ -215,9 +215,12 @@ type integrationPerson struct {
 	// CentroidEpoch changes whenever a human edits this person's links. The worker
 	// compares it with the value its local average was built from, so a correction
 	// forces that average to be recomputed instead of being silently ignored.
-	CentroidEpoch int    `json:"centroid_epoch"`
-	CreatedAt     string `json:"created_at"`
-	UpdatedAt     string `json:"updated_at"`
+	CentroidEpoch int `json:"centroid_epoch"`
+	// SuspectBy is 'user' when a person made the call. The worker reads it back so
+	// it stops recomputing a decision that is not its to make.
+	SuspectBy string `json:"suspect_by"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // integrationPeople returns the whole roster. Household scale is tens of people,
@@ -225,7 +228,7 @@ type integrationPerson struct {
 // rename landing in the same second.
 func (a *API) integrationPeople(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.cover_photo_id,p.merged_into,
-	 COALESCE(p.deleted_at,''),p.created_at,p.updated_at, `+personPhotoCount+`, p.suspect, p.centroid_epoch
+	 COALESCE(p.deleted_at,''),p.created_at,p.updated_at, `+personPhotoCount+`, p.suspect, p.centroid_epoch, p.suspect_by
 	 FROM people p ORDER BY p.created_at`)
 	if err != nil {
 		a.internal(w, err)
@@ -237,7 +240,7 @@ func (a *API) integrationPeople(w http.ResponseWriter, r *http.Request) {
 		var item integrationPerson
 		if err := rows.Scan(&item.ID, &item.Label, &item.CoverPhotoID, &item.MergedInto,
 			&item.DeletedAt, &item.CreatedAt, &item.UpdatedAt, &item.PhotoCount, &item.Suspect,
-			&item.CentroidEpoch); err != nil {
+			&item.CentroidEpoch, &item.SuspectBy); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -534,8 +537,9 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 			suspect = 1
 		}
 		res, err := tx.ExecContext(r.Context(),
-			`UPDATE people SET suspect=?,updated_at=?
-			  WHERE id=? AND deleted_at IS NULL AND merged_into='' AND label=''`,
+			`UPDATE people SET suspect=?,suspect_by='ai',updated_at=?
+			  WHERE id=? AND deleted_at IS NULL AND merged_into='' AND label=''
+			  AND suspect_by<>'user'`,
 			suspect, timestamp, item.PersonID)
 		if err != nil {
 			a.internal(w, err)

@@ -292,6 +292,7 @@ func TestIntegrationPeopleReportsTheEpoch(t *testing.T) {
 			Label         string `json:"label"`
 			Suspect       bool   `json:"suspect"`
 			CentroidEpoch int    `json:"centroid_epoch"`
+			SuspectBy     string `json:"suspect_by"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
@@ -302,5 +303,21 @@ func TestIntegrationPeopleReportsTheEpoch(t *testing.T) {
 	}
 	if body.Items[0].Label != "Grandma" || body.Items[0].CentroidEpoch != 6 {
 		t.Fatalf("row = %+v", body.Items[0])
+	}
+	// The worker needs this to know a decision is not its to revisit. It was
+	// selected but not scanned once already, which took the endpoint down.
+	if _, err := api.db.Exec(`UPDATE people SET suspect_by='user' WHERE id='pe1'`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	recorder = httptest.NewRecorder()
+	api.integrationPeople(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/integrations/people", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("second status %d", recorder.Code)
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.Items[0].SuspectBy != "user" {
+		t.Fatalf("suspect_by = %q, want it carried through", body.Items[0].SuspectBy)
 	}
 }

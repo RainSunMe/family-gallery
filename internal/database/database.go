@@ -191,6 +191,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		// tells the worker to throw the average away and measure that person's
 		// photographs again, which is the only way to recompute it.
 		`ALTER TABLE people ADD COLUMN centroid_epoch INTEGER NOT NULL DEFAULT 0`,
+		// Who set the bystander flag: 'ai' or 'user'. Without this the worker cannot
+		// tell its own guess from a person's decision, so it recomputes over the top
+		// of a manual mark and the person sees their choice undone a minute later.
+		// The rest of this feature already holds that a human answer outlives every
+		// automated run; this column is what makes that true here.
+		`ALTER TABLE people ADD COLUMN suspect_by TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			db.Close()

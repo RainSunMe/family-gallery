@@ -206,8 +206,11 @@ type apiPerson struct {
 	// centroid is a running average and cannot have a face subtracted from it, so
 	// a changed epoch is the only signal that it has to be thrown away and
 	// recomputed.
-	CentroidEpoch int    `json:"centroid_epoch"`
-	UpdatedAt     string `json:"updated_at"`
+	CentroidEpoch int `json:"centroid_epoch"`
+	// SuspectBy says who decided the bystander flag. 'user' is final: the worker
+	// must not second-guess it, in either direction.
+	SuspectBy string `json:"suspect_by"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 type apiLink struct {

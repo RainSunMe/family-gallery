@@ -111,3 +111,39 @@ func TestRefreshIgnoresAbsorbedAndDeletedPeople(t *testing.T) {
 		t.Fatalf("changed = %d, want 0", changed)
 	}
 }
+
+// A verdict a person made is not the worker's to recompute. Without this the
+// worker's own rule — similarity to named people — overwrote a manual mark on the
+// next cycle, so the cluster came back to the roster a minute after being hidden.
+func TestStrangersLeaveAManualVerdictAlone(t *testing.T) {
+	r := newEpochRunner()
+	// Two people: one named, so the comparison has something to compare against.
+	r.state.Centroids["named"] = analysis.Centroid{PersonID: "named", Vector: []float32{1, 0}}
+	r.state.Centroids["manual"] = analysis.Centroid{PersonID: "manual", Vector: []float32{0, 1}}
+	people := []apiPerson{
+		{ID: "named", Label: "Grandma"},
+		// One photograph, nothing like Grandma: the rule would call this a
+		// passer-by, and the person already did — but that decision is theirs.
+		{ID: "manual", PhotoCount: 1, Suspect: true, SuspectBy: "user"},
+	}
+	flags := r.strangers(people)
+	if len(flags) != 0 {
+		t.Fatalf("the worker reported %d verdicts over a manual decision: %+v", len(flags), flags)
+	}
+}
+
+// The worker's own flags must stay revisable, or adding a name could never
+// correct an earlier guess.
+func TestStrangersStillReviseTheirOwnVerdict(t *testing.T) {
+	r := newEpochRunner()
+	r.state.Centroids["named"] = analysis.Centroid{PersonID: "named", Vector: []float32{1, 0}}
+	r.state.Centroids["guess"] = analysis.Centroid{PersonID: "guess", Vector: []float32{0, 1}}
+	people := []apiPerson{
+		{ID: "named", Label: "Grandma"},
+		{ID: "guess", PhotoCount: 1, Suspect: false, SuspectBy: "ai"},
+	}
+	flags := r.strangers(people)
+	if len(flags) != 1 || flags[0].PersonID != "guess" || !flags[0].Suspect {
+		t.Fatalf("expected the worker to flag its own cluster, got %+v", flags)
+	}
+}

@@ -221,7 +221,7 @@ func (a *API) renamePerson(w http.ResponseWriter, r *http.Request) {
 		// the bystander question: leaving the flag on would keep the person they just
 		// named in the discard pile.
 		result, err := a.db.ExecContext(r.Context(),
-			`UPDATE people SET label=?,suspect=0,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+			`UPDATE people SET label=?,suspect=0,suspect_by='user',updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
 			label, now(), personID)
 		if err != nil {
 			a.internal(w, err)
@@ -241,7 +241,10 @@ func (a *API) renamePerson(w http.ResponseWriter, r *http.Request) {
 func (a *API) keepPerson(w http.ResponseWriter, r *http.Request) {
 	personID := chi.URLParam(r, "personID")
 	result, err := a.db.ExecContext(r.Context(),
-		`UPDATE people SET suspect=0,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+		// suspect_by is the part that makes this stick: without it the worker
+		// recomputes the flag from similarity on its next cycle and the person's
+		// answer silently disappears.
+		`UPDATE people SET suspect=0,suspect_by='user',updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
 		now(), personID)
 	if err != nil {
 		a.internal(w, err)
@@ -262,7 +265,7 @@ func (a *API) keepPerson(w http.ResponseWriter, r *http.Request) {
 func (a *API) markPerson(w http.ResponseWriter, r *http.Request) {
 	personID := chi.URLParam(r, "personID")
 	result, err := a.db.ExecContext(r.Context(),
-		`UPDATE people SET suspect=1,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+		`UPDATE people SET suspect=1,suspect_by='user',updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
 		now(), personID)
 	if err != nil {
 		a.internal(w, err)

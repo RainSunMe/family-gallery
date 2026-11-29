@@ -67,6 +67,12 @@ func (r *runner) strangers(people []apiPerson) []strangerFlag {
 		if person.DeletedAt != "" || person.MergedInto != "" || person.Label != "" {
 			continue
 		}
+		// A person's own decision is final. Recomputing over it is what made a
+		// manual mark reappear a cycle later: the rule looks at similarity, a
+		// human looked at the photograph, and the human wins.
+		if person.SuspectBy == "user" {
+			continue
+		}
 		centroid, ok := r.state.Centroids[person.ID]
 		if !ok || len(centroid.Vector) == 0 {
 			continue
