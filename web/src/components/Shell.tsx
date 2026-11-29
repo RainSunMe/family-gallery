@@ -40,11 +40,16 @@ const sidebarSections: { label: string; items: { to: string; key: string; icon: 
 
 // The dock carries the upload queue because a phone user needs to land on it
 // while photos are still going up, and settings because a modal behind a
-// sidebar icon is unreachable on a phone. That makes five, which is the most a
-// dock can hold before the icons stop being tappable.
-const dockNavigation = [
+// sidebar icon is unreachable on a phone. People joins them as soon as the
+// analysis module reports faces: the sidebar entry is invisible at this width,
+// so without it a phone user has no way into the roster at all.
+//
+// Six 44px targets plus padding is 282px, which still fits the narrowest phone
+// the interface targets, so the row stays tappable.
+const dockNavigation: { to: string; key: string; icon: typeof Image; face?: boolean }[] = [
   { to: '/photos', key: 'nav.photos', icon: Image },
   { to: '/albums', key: 'nav.albums', icon: LayoutGrid },
+  { to: '/people', key: 'nav.people', icon: Users, face: true },
   { to: '/uploads', key: 'queue.title', icon: UploadCloud },
   { to: '/shares', key: 'nav.shares', icon: Link2 },
   { to: '/settings', key: 'nav.settingsTab', icon: Settings2 },
@@ -170,7 +175,7 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
       {sharing && <ShareDialog album={sharing} onClose={() => setSharing(null)} onCreated={() => { void queryClient.invalidateQueries({ queryKey: ['albums'] }); void queryClient.invalidateQueries({ queryKey: ['album', sharing.id] }); }} />}
     </main>
     <nav className={back ? 'mobile-dock is-hidden' : 'mobile-dock'} aria-label={t('nav.mobile')}>
-      {dockNavigation.map(item => <Link key={item.to} to={item.to} className={active(item.to) ? 'active' : ''} aria-label={t(item.key)} title={t(item.key)} aria-current={active(item.to) ? 'page' : undefined}>
+      {dockNavigation.filter(item => !item.face || site.face).map(item => <Link key={item.to} to={item.to} className={active(item.to) ? 'active' : ''} aria-label={t(item.key)} title={t(item.key)} aria-current={active(item.to) ? 'page' : undefined}>
         <item.icon className="icon" />
         {/* Only the queue can be busy in the background, so only it needs a dot. */}
         {item.to === '/uploads' && queueCount > 0 && <span className="mobile-dock-dot" aria-hidden="true" />}
