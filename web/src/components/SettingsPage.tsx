@@ -38,7 +38,7 @@ export function SettingsPage({ role, dark, onTheme, onLogout }: {
     window.setTimeout(() => setNameSaved(false), 2200);
   }
 
-  return <div className="page">
+  return <div className="page settings-compact">
     <PageHeading title={t('settings.title')} description={t('settings.description')} />
 
     <div className="max-w-[620px]">
@@ -54,7 +54,7 @@ export function SettingsPage({ role, dark, onTheme, onLogout }: {
       <h2 className="text-xs font-medium mt-7 mb-3">{t('settings.identity')}</h2>
       <form onSubmit={saveName}>
         <label className="field-label" htmlFor="settings-name">{t('settings.displayName')}</label>
-        <div className="flex gap-2">
+        <div className="flex items-stretch gap-2">
           <div className="field-leading flex-1"><UserRound className="icon text-muted" /><input className="field" id="settings-name" value={name} onChange={event => { setName(event.target.value); setNameSaved(false); }} maxLength={DISPLAY_NAME_MAX} autoComplete="nickname" placeholder={t('settings.displayNamePlaceholder')} /></div>
           <button className="btn btn-primary shrink-0" disabled={!name.trim() || name.trim() === getDisplayName()}>{t('common.save')}</button>
         </div>
@@ -91,5 +91,12 @@ export function SettingsPage({ role, dark, onTheme, onLogout }: {
 
       <p className="text-[11px] text-muted leading-6 text-center mt-6">{site.name} · {site.description}<br />{t('settings.footer')}</p>
     </div>
+
+    {/* Settings is a long column of short rows, so its controls sit a little
+        tighter than a form elsewhere: 8px of vertical padding instead of 11px,
+        and a 1.45 line box instead of 1.7. The font size is left alone on
+        purpose — 16px on phones is what stops iOS from zooming the page when a
+        field takes focus. */}
+    <style>{`.settings-compact .field,.settings-compact .select-trigger{min-height:42px;padding-top:8px;padding-bottom:8px;line-height:1.45}`}</style>
   </div>;
 }

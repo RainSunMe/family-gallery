@@ -97,7 +97,7 @@ export function ShareDialog({ album, onClose, onCreated }: { album: Album; onClo
       <div className="flex items-center gap-2 p-2 pl-3 border border-line rounded-[9px] bg-canvas">
         <Link2 className="w-4 h-4 shrink-0 text-muted" />
         <input id="share-url" className="flex-1 min-w-0 border-0 bg-transparent text-[11px] text-secondary" value={url} readOnly onFocus={event => event.currentTarget.select()} />
-        <button className="icon-btn border border-line" aria-label={t('sharing.share.copy')} onClick={copy}><Copy className="w-3.5 h-3.5" /></button>
+        <button className="icon-btn border border-line" aria-label={t('sharing.share.copy')} onClick={copy}><Copy className="icon" /></button>
       </div>
       <div className="flex justify-center mt-5"><QrCard value={url} size={150} /></div>
     </div>}

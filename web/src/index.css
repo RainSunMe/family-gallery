@@ -71,6 +71,12 @@ button,a,input,select,textarea{outline-offset:3px}
    --------------------------------------------------------------------------- */
 .icon-btn{width:var(--icon-btn-size);height:var(--icon-btn-size);display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:0;border:0;border-radius:11px;background:transparent;color:var(--color-ink);-webkit-tap-highlight-color:transparent;transition:opacity .18s ease,background .18s ease}
 .icon-btn>.icon{width:var(--icon-btn-ink);height:var(--icon-btn-ink);stroke-width:var(--icon-btn-stroke)}
+/* Any glyph dropped into an icon button takes the icon-button size, whatever
+   class it carries. Without this a stray `w-3.5` shrank the glyph to a third of
+   the box while its neighbours stayed at half, which reads as a different kind
+   of control. Specific-size overrides such as .dialog-close still win on
+   specificity. */
+.icon-btn>svg{width:var(--icon-btn-ink);height:var(--icon-btn-ink);stroke-width:var(--icon-btn-stroke)}
 .icon-btn:hover{opacity:.6}
 .icon-btn:active{opacity:.5;transform:none}
 .page{max-width:1580px;margin:0 auto;padding:var(--page-top) var(--page-x) 60px;animation:page-in .25s ease}

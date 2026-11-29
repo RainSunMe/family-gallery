@@ -74,7 +74,7 @@ export function InviteManager() {
           <Link2 className="w-4 h-4 shrink-0 text-muted" />
           <input className="flex-1 min-w-0 border-0 bg-transparent text-[11px] text-secondary" value={created} readOnly onFocus={event => event.currentTarget.select()} />
           <button type="button" className="icon-btn border border-line" aria-label={t('settings.invitesCopy')} onClick={() => copy(created)}>
-            {copied === created ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied === created ? <Check className="icon" /> : <Copy className="icon" />}
           </button>
         </div>
       </div>}
@@ -92,13 +92,13 @@ export function InviteManager() {
           </div>
           {invite.valid && <>
             <button type="button" className="icon-btn" aria-label={t('settings.invitesCopy')} onClick={() => copy(invite.url)}>
-              {copied === invite.url ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied === invite.url ? <Check className="icon" /> : <Copy className="icon" />}
             </button>
             <button type="button" className="icon-btn" aria-label={t('settings.invitesRevoke')} onClick={async () => {
               if (!confirm(t('settings.invitesRevokeConfirm'))) return;
               await revokeInvite(invite.id);
               await client.invalidateQueries({ queryKey: ['invites'] });
-            }}><X className="w-3.5 h-3.5" /></button>
+            }}><X className="icon" /></button>
           </>}
         </li>)}
       </ul>}
