@@ -119,6 +119,12 @@ func (a *API) Routes() http.Handler {
 		r.Patch("/people/{personID}", a.renamePerson)
 		r.Post("/people/{personID}/keep", a.keepPerson)
 		r.Post("/people/{personID}/mark", a.markPerson)
+		// Correcting a cluster one photograph at a time: the automated pass cannot
+		// tell "one person plus friends who look like them" from a real cluster, but
+		// a person can.
+		r.Get("/people/{personID}/links", a.personLinks)
+		r.Put("/people/{personID}/photos/{photoID}", a.setPersonLinkState)
+		r.Post("/people/{personID}/photos/{photoID}/move", a.movePersonPhoto)
 		r.Post("/people/{personID}/merge", a.mergePerson)
 		r.Post("/people/merges/{mergeID}/undo", a.undoMerge)
 		r.Delete("/people/{personID}", a.requireAdmin(a.deletePerson))

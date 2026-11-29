@@ -202,7 +202,12 @@ type apiPerson struct {
 	DeletedAt  string `json:"deleted_at"`
 	PhotoCount int    `json:"photo_count"`
 	Suspect    bool   `json:"suspect"`
-	UpdatedAt  string `json:"updated_at"`
+	// CentroidEpoch changes when a human edits this person's links. The local
+	// centroid is a running average and cannot have a face subtracted from it, so
+	// a changed epoch is the only signal that it has to be thrown away and
+	// recomputed.
+	CentroidEpoch int    `json:"centroid_epoch"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 type apiLink struct {
@@ -235,6 +240,10 @@ type state struct {
 	Rejected map[string]bool `json:"rejected"`
 	// Locked mirrors the server's locked rows: never overwrite, never re-ask.
 	Locked map[string]bool `json:"locked"`
+	// Epochs records which version of a person's links each centroid was built
+	// from. A mismatch means the average is stale and the person's photographs
+	// have to be measured again.
+	Epochs map[string]int `json:"epochs"`
 }
 
 func loadState(dir string) *state {
@@ -245,6 +254,7 @@ func loadState(dir string) *state {
 		Groups:    map[string][]string{},
 		Rejected:  map[string]bool{},
 		Locked:    map[string]bool{},
+		Epochs:    map[string]int{},
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if err != nil {
@@ -259,6 +269,9 @@ func loadState(dir string) *state {
 	}
 	if out.Centroids == nil {
 		out.Centroids = map[string]analysis.Centroid{}
+	}
+	if out.Epochs == nil {
+		out.Epochs = map[string]int{}
 	}
 	if out.Groups == nil {
 		out.Groups = map[string][]string{}
@@ -487,6 +500,9 @@ func (r *runner) syncPeople(ctx context.Context) ([]apiPerson, error) {
 	}
 	// Pull links so a fresh worker can rebuild centroids from the server's own
 	// rows, including confirmations and rejections a human made.
+	// Every link is kept, not only the ones that seed a centroid: recomputing a
+	// person's average needs the list of photographs still filed under them.
+	allLinks := make([]apiLink, 0, 256)
 	cursor := ""
 	for page := 0; page < 200; page++ {
 		var links struct {
@@ -501,6 +517,7 @@ func (r *runner) syncPeople(ctx context.Context) ([]apiPerson, error) {
 			return nil, err
 		}
 		for _, link := range links.Items {
+			allLinks = append(allLinks, link)
 			key := link.PhotoID + "|" + link.PersonID
 			if link.State == "rejected" {
 				r.state.Rejected[key] = true
@@ -527,6 +544,9 @@ func (r *runner) syncPeople(ctx context.Context) ([]apiPerson, error) {
 		}
 		cursor = links.NextCursor
 	}
+	// A human correction invalidates the affected averages. Doing this after the
+	// links are in hand means the photographs to re-measure are known.
+	r.refreshCentroids(people.Items, linksByPerson(allLinks))
 	return people.Items, nil
 }
 

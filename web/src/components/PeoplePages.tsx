@@ -3,7 +3,8 @@ import { useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Pencil, Users } from 'lucide-react';
 import {
-  keepPerson, listPeople, listPhotos, markPerson, mergePerson, renamePerson, setPersonCover,
+  keepPerson, listPeople, listPersonLinks, listPhotos, markPerson, mergePerson, movePersonPhoto,
+  renamePerson, setPersonCover, setPersonLinkState,
   type Person, type Photo,
 } from '../lib/api';
 import { useT } from '../lib/i18n';
@@ -304,6 +305,19 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     deleteHint: t('people.deleteHint'),
   });
 
+  // Which photographs the matcher was unsure about, and what each click would
+  // change. Without this the uncertain faces are indistinguishable from the
+  // certain ones, and the correction has nowhere to start.
+  const { data: linkData } = useQuery({
+    queryKey: ['person-links', personID],
+    queryFn: async () => (await listPersonLinks(personID)).items,
+  });
+  const uncertain = useMemo(
+    () => new Set((linkData ?? []).filter(link => !link.confident && link.state !== 'confirmed').map(link => link.photo_id)),
+    [linkData],
+  );
+  const [movingPhoto, setMovingPhoto] = useState<Photo | null>(null);
+
   const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ['person-photos', personID],
     queryFn: ({ pageParam }) => listPhotos('', 'all', pageParam, 'people', personID),
@@ -335,6 +349,33 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     } catch { onToast(t('people.coverFailed')); }
   };
 
+  // "This photograph is not them." The pair is marked rejected, which every later
+  // automated pass honours, and the server marks the person's average stale so
+  // the friends who were pulled in are not pulled in again.
+  const rejectPhoto = async (photo: Photo) => {
+    try {
+      await setPersonLinkState(personID, photo.id, 'rejected');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['person-photos', personID] }),
+        queryClient.invalidateQueries({ queryKey: ['person-links', personID] }),
+        queryClient.invalidateQueries({ queryKey: ['people'] }),
+      ]);
+      onToast(t('people.photoRejected'));
+    } catch { onToast(t('people.failed')); }
+  };
+
+  const movePhoto = async (photo: Photo, to: string) => {
+    try {
+      await movePersonPhoto(personID, photo.id, to);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['person-photos', personID] }),
+        queryClient.invalidateQueries({ queryKey: ['person-links', personID] }),
+        queryClient.invalidateQueries({ queryKey: ['people'] }),
+      ]);
+      onToast(t('people.photoMoved'));
+    } catch { onToast(t('people.failed')); }
+  };
+
   const markAsStranger = async () => {
     if (!person) return;
     setMarking(true);
@@ -360,7 +401,10 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
       ? <Empty icon={<Users className="w-8 h-8" />} title={t('people.emptyTitle')} description={t('people.noPhotos')} />
       : <PhotoGrid photos={photos} urls={urls} selecting={false} selected={selected}
         onSelect={() => { }} onStartSelection={() => { }} onOpen={index => setViewer(index)}
-        onSetCover={useAsCover} coverLabel={t('people.setCover')} />}
+        onSetCover={useAsCover} coverLabel={t('people.setCover')}
+        uncertain={uncertain}
+        onNotThisPerson={rejectPhoto}
+        onMoveToPerson={photo => setMovingPhoto(photo)} />}
     <div ref={moreRef} />
     {hasNextPage && <div className="mt-7 flex justify-center">
       <button className="btn btn-secondary" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
@@ -378,6 +422,21 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
         // would show a page for an entry that no longer has its own id.
         if (target) void navigate({ to: '/people/$personID', params: { personID: target } });
       }} />}
+
+    {movingPhoto && person && <Dialog title={t('people.moveTitle')} description={t('people.moveDescription')}
+      onClose={() => setMovingPhoto(null)}>
+      <div className="person-candidates" style={{ marginTop: 0 }}>
+        {(people ?? []).filter(other => other.id !== person.id).sort((a, b) => b.photo_count - a.photo_count)
+          .map(other => <button key={other.id} type="button" className="person-candidate"
+            onClick={() => { const photo = movingPhoto; setMovingPhoto(null); void movePhoto(photo, other.id); }}>
+            {other.cover_url && <img src={other.cover_url} alt="" loading="lazy" />}
+            <span className="min-w-0">
+              <strong>{other.label || t('people.unlabeled')}</strong>
+              <small>{t('people.photoCount', { count: other.photo_count })}</small>
+            </span>
+          </button>)}
+      </div>
+    </Dialog>}
 
     {confirming && person && <Dialog title={t('people.markTitle')} description={t('people.markDescription')} onClose={() => { if (!marking) setConfirming(false); }}>
       <div className="dialog-actions">

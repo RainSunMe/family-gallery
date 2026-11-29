@@ -211,9 +211,13 @@ type integrationPerson struct {
 	// Suspect marks a cluster the worker believes is a bystander. The interface
 	// shows those in a separate place, and the worker reads the flag back so a
 	// decision a person overrode is not made again.
-	Suspect   bool   `json:"suspect"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	Suspect bool `json:"suspect"`
+	// CentroidEpoch changes whenever a human edits this person's links. The worker
+	// compares it with the value its local average was built from, so a correction
+	// forces that average to be recomputed instead of being silently ignored.
+	CentroidEpoch int    `json:"centroid_epoch"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 // integrationPeople returns the whole roster. Household scale is tens of people,
@@ -221,7 +225,7 @@ type integrationPerson struct {
 // rename landing in the same second.
 func (a *API) integrationPeople(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.cover_photo_id,p.merged_into,
-	 COALESCE(p.deleted_at,''),p.created_at,p.updated_at, `+personPhotoCount+`, p.suspect
+	 COALESCE(p.deleted_at,''),p.created_at,p.updated_at, `+personPhotoCount+`, p.suspect, p.centroid_epoch
 	 FROM people p ORDER BY p.created_at`)
 	if err != nil {
 		a.internal(w, err)

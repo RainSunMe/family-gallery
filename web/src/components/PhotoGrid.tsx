@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckSquare2, ImageIcon, ImageOff, Layers, Play, Star, Trash2 } from 'lucide-react';
+import { Check, CheckSquare2, ImageIcon, ImageOff, Layers, Play, Star, Trash2, UserRoundCheck, UserX } from 'lucide-react';
 import type { Photo } from '../lib/api';
 import { formatDate } from '../lib/api';
 import { useT } from '../lib/i18n';
@@ -12,9 +12,12 @@ const burstStyles = `
   .photo-burst{position:absolute;top:6px;right:6px;z-index:2;display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:999px;background:#172b32b8;border:1px solid #ffffff59;color:#fff;font-size:10px;line-height:1.4;letter-spacing:.02em;backdrop-filter:blur(8px);pointer-events:none}
   .photo-burst.is-best{background:#c9a227d9;border-color:#fff6d0;color:#241c00}
   .photo-burst svg{width:10px;height:10px}
+  /* A face the matcher was not sure about. It is a hint, not a verdict: the point
+     is that a person can find the uncertain ones without opening all of them. */
+  .photo-unsure{position:absolute;left:6px;bottom:6px;z-index:2;padding:2px 6px;border-radius:999px;font-size:10px;line-height:1.6;background:rgba(255,255,255,.86);color:#7c5a1e;border:1px solid #ffffffcc;backdrop-filter:blur(8px)}
 `;
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest }: {
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest, onNotThisPerson, onMoveToPerson, uncertain }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
   onSelect: (id: string) => void;
   /** Select or clear a whole day at once. */
@@ -26,6 +29,12 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   onTrash?: (photo: Photo) => void;
   /** Promote this frame to its burst's pick. Only offered when it is not the pick. */
   onSetBurstBest?: (photo: Photo) => void | Promise<void>;
+  /** Correct the cluster this grid belongs to: this face is somebody else. */
+  onNotThisPerson?: (photo: Photo) => void | Promise<void>;
+  /** Correct the cluster: this face belongs to another person on the roster. */
+  onMoveToPerson?: (photo: Photo) => void | Promise<void>;
+  /** Photos the matcher was unsure about, marked so they are easy to find. */
+  uncertain?: Set<string>;
 }) {
   const t = useT();
   const [context, setContext] = useState<{ x: number; y: number; index: number } | null>(null);
@@ -50,7 +59,8 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   const openContext = (x: number, y: number, index: number) => {
     window.clearTimeout(longPress.current.timer);
     // Keep the menu on screen: each entry is ~44px, plus the panel padding.
-    const entries = 2 + (onSetCover ? 1 : 0) + (onTrash ? 1 : 0) + (onSetBurstBest ? 1 : 0);
+    const entries = 2 + (onSetCover ? 1 : 0) + (onTrash ? 1 : 0) + (onSetBurstBest ? 1 : 0)
+      + (onNotThisPerson ? 1 : 0) + (onMoveToPerson ? 1 : 0);
     setContext({ x: Math.max(8, Math.min(x, window.innerWidth - 208)), y: Math.max(8, Math.min(y, window.innerHeight - (entries * 44 + 22))), index });
   };
   const groups = new Map<string, { photo: Photo; index: number }[]>();
@@ -84,6 +94,7 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
       aria-pressed={selecting ? selected.has(photo.id) : undefined}>
       {urls[photo.id] ? <img src={urls[photo.id]} alt={photo.name} loading="lazy" draggable={false} /> : <span className="photo-fallback"><ImageOff className="icon" /></span>}
       {photo.mime.startsWith('video/') && <span className="photo-video-badge" aria-hidden="true"><Play className="icon" fill="currentColor" /></span>}
+      {uncertain?.has(photo.id) && <span className="photo-unsure" aria-hidden="true">{t('grid.unsure')}</span>}
       {(photo.burst_size || 0) > 1 && <span className={`photo-burst ${photo.burst_best ? 'is-best' : ''}`} aria-hidden="true">
         {photo.burst_best ? <Star /> : <Layers />}{photo.burst_best ? t('grid.burstBest') : `${(photo.burst_rank || 0) + 1}/${photo.burst_size}`}
       </span>}
@@ -100,6 +111,8 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
     <button role="menuitem" onClick={() => { onOpen(context.index); setContext(null); }}><ImageIcon className="icon" />{t('grid.viewPhoto')}</button>
     {onSetBurstBest && (contextPhoto.burst_size || 0) > 1 && !contextPhoto.burst_best && <button role="menuitem" onClick={() => { void onSetBurstBest(contextPhoto); setContext(null); }}><Star className="icon" />{t('grid.setBurstBest')}</button>}
     {onSetCover && <button role="menuitem" onClick={() => { void onSetCover(contextPhoto); setContext(null); }}><ImageIcon className="icon" />{coverLabel || t('grid.setCover')}</button>}
+    {onNotThisPerson && <button role="menuitem" onClick={() => { void onNotThisPerson(contextPhoto); setContext(null); }}><UserX className="icon" />{t('grid.notThisPerson')}</button>}
+    {onMoveToPerson && <button role="menuitem" onClick={() => { void onMoveToPerson(contextPhoto); setContext(null); }}><UserRoundCheck className="icon" />{t('grid.moveToPerson')}</button>}
     {onTrash && <button role="menuitem" className="danger" onClick={() => { onTrash(contextPhoto); setContext(null); }}><Trash2 className="icon" />{t('grid.moveToTrash')}</button>}
   </div>}
   </div>;

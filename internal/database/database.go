@@ -185,6 +185,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		// they appear again, and one photograph is not enough evidence to throw
 		// away a row that a human may still want.
 		`ALTER TABLE people ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0`,
+		// bumped whenever a person's links change by a human action. The worker
+		// keeps a centroid per person — an average, not the individual faces — so
+		// removing a wrong link cannot be undone by subtraction. A changed epoch
+		// tells the worker to throw the average away and measure that person's
+		// photographs again, which is the only way to recompute it.
+		`ALTER TABLE people ADD COLUMN centroid_epoch INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			db.Close()
