@@ -76,6 +76,12 @@ func (a *API) Routes() http.Handler {
 	r.Post("/api/v1/auth/login", a.login)
 	r.Post("/api/v1/auth/logout", a.logout)
 	r.Get("/api/v1/auth/session", a.session)
+	// The optional analysis worker is mounted outside familyAuth: it authenticates
+	// with a bearer token, not a browser cookie. An empty token removes the whole
+	// surface, which is how the module stays off by default.
+	if a.cfg.IntegrationToken != "" {
+		a.integrationRoutes(r)
+	}
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(a.familyAuth)
 		r.Get("/albums", a.listAlbums)
@@ -106,6 +112,19 @@ func (a *API) Routes() http.Handler {
 		r.Get("/shares", a.listShares)
 		r.Post("/shares", a.createShare)
 		r.Delete("/shares/{shareID}", a.revokeShare)
+		// Optional analysis views. The data is inert unless a worker has projected
+		// something into these tables; the shell decides whether to show the entry.
+		r.Get("/people", a.listPeople)
+		r.Patch("/people/{personID}", a.renamePerson)
+		r.Post("/people/{personID}/merge", a.mergePerson)
+		r.Post("/people/merges/{mergeID}/undo", a.undoMerge)
+		r.Delete("/people/{personID}", a.requireAdmin(a.deletePerson))
+		r.Get("/analysis/status", a.analysisStatus)
+		r.Get("/tags", a.tagList)
+		r.Put("/photos/{photoID}/burst-best", a.setBurstBest)
+		r.Get("/photos/{photoID}/burst", a.burstGroup)
+		r.Put("/photos/{photoID}/tags", a.setUserTag)
+		r.Delete("/photos/{photoID}/tags/{tag}", a.deleteUserTag)
 		r.Post("/downloads", a.createDownload)
 		r.Get("/downloads/{jobID}", a.getDownload)
 		r.Post("/downloads/{jobID}/cancel", a.cancelDownload)
@@ -177,6 +196,9 @@ func (a *API) publicConfig(w http.ResponseWriter, _ *http.Request) {
 		"defaultLocale": a.cfg.DefaultLanguage,
 		"locales":       []string{"en", "zh"},
 		"environment":   map[string]bool{"production": a.cfg.Production},
+		// Feature switches only decide what the shell shows. The API behind them
+		// stays available whenever the module is configured.
+		"features": map[string]bool{"face": a.cfg.FaceEnabled, "analysis": a.cfg.IntegrationToken != ""},
 	})
 }
 func (a *API) login(w http.ResponseWriter, r *http.Request) {

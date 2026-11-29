@@ -3,6 +3,7 @@ package httpapi
 import (
 	"database/sql"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,6 +35,12 @@ type Photo struct {
 	TakenAt     string `json:"taken_at"`
 	Contributor string `json:"contributor,omitempty"`
 	Status      string `json:"status,omitempty"`
+	// Burst fields stay zero until the optional analysis module has grouped this
+	// photo. A size of 0 means "not part of a burst", and the grid renders it
+	// exactly as before, so the feature is invisible when it is off.
+	BurstSize int  `json:"burst_size,omitempty"`
+	BurstRank int  `json:"burst_rank,omitempty"`
+	BurstBest bool `json:"burst_best,omitempty"`
 }
 
 func (a *API) listAlbums(w http.ResponseWriter, r *http.Request) {
@@ -192,6 +199,16 @@ func (a *API) listPhotos(w http.ResponseWriter, r *http.Request) {
 		where += ` AND p.name LIKE ?`
 		args = append(args, "%"+search+"%")
 	}
+	// Facets are how the analysis module reaches the UI without the photo query
+	// having to know what a face or a tag is. `value` is an opaque identifier as
+	// far as this file is concerned, which keeps the coupling to one string.
+	if clause, facetArgs, ok := photoFacetClause(r.URL.Query()); !ok {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+		return
+	} else if clause != "" {
+		where += clause
+		args = append(args, facetArgs...)
+	}
 	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
 		parts := strings.SplitN(cursor, "|", 2)
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
@@ -202,7 +219,13 @@ func (a *API) listPhotos(w http.ResponseWriter, r *http.Request) {
 		args = append(args, parts[0], parts[0], parts[1])
 	}
 	args = append(args, limit+1)
-	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.album_id,p.name,p.mime,p.size,p.width,p.height,p.taken_at,p.thumb_key,p.contributor FROM photos p WHERE `+where+` ORDER BY p.taken_at DESC,p.id DESC LIMIT ?`, args...)
+	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.album_id,p.name,p.mime,p.size,p.width,p.height,p.taken_at,p.thumb_key,p.contributor,
+	 COALESCE(bg.size,0),COALESCE(pb.rank,0),
+	 CASE WHEN bg.best_photo_id<>'' AND bg.best_photo_id=p.id THEN 1 ELSE 0 END
+	 FROM photos p
+	 LEFT JOIN photo_burst pb ON pb.photo_id=p.id
+	 LEFT JOIN burst_groups bg ON bg.id=pb.group_id
+	 WHERE `+where+` ORDER BY p.taken_at DESC,p.id DESC LIMIT ?`, args...)
 	if err != nil {
 		a.internal(w, err)
 		return
@@ -235,9 +258,12 @@ func collectPhotoPage(rows *sql.Rows, limit int) ([]Photo, []string, string, err
 	for rows.Next() {
 		var item Photo
 		var key string
-		if err := rows.Scan(&item.ID, &item.AlbumID, &item.Name, &item.Mime, &item.Size, &item.Width, &item.Height, &item.TakenAt, &key, &item.Contributor); err != nil {
+		var burstBest int
+		if err := rows.Scan(&item.ID, &item.AlbumID, &item.Name, &item.Mime, &item.Size, &item.Width, &item.Height, &item.TakenAt, &key, &item.Contributor,
+			&item.BurstSize, &item.BurstRank, &burstBest); err != nil {
 			return nil, nil, "", err
 		}
+		item.BurstBest = burstBest == 1
 		if len(photos) >= limit {
 			// The probe row only proves there is another page.
 			continue
@@ -252,6 +278,53 @@ func collectPhotoPage(rows *sql.Rows, limit int) ([]Photo, []string, string, err
 		next = lastTaken + "|" + lastID
 	}
 	return photos, keys, next, rows.Err()
+}
+
+// photoFacetClause turns the opaque facet/value pair from the query string into
+// a SQL predicate. These predicates only ever narrow the result; a photo is
+// never hidden by the analysis module unless the visitor asked for that view.
+//
+// ok=false means the pair was understood but unusable (a facet that needs a
+// value got none), so the handler can answer 400 instead of silently ignoring
+// a filter the user believes is active.
+func photoFacetClause(query url.Values) (string, []any, bool) {
+	facet := query.Get("facet")
+	if facet == "" {
+		return "", nil, true
+	}
+	value := strings.TrimSpace(query.Get("value"))
+	switch facet {
+	case "people":
+		if value == "" {
+			return "", nil, false
+		}
+		// Joining through the owner makes a merged person's photos reachable from
+		// the person they were merged into, without moving a single row.
+		return ` AND EXISTS(SELECT 1 FROM photo_people pp JOIN people owner ON owner.id=pp.person_id
+		   WHERE pp.photo_id=p.id AND (pp.person_id=? OR owner.merged_into=?) AND pp.state!='rejected')`,
+			[]any{value, value}, true
+	case "tag":
+		if value == "" {
+			return "", nil, false
+		}
+		return ` AND EXISTS(SELECT 1 FROM photo_tags pt WHERE pt.photo_id=p.id AND pt.tag=?)`, []any{value}, true
+	case "burst":
+		if value == "" {
+			return "", nil, false
+		}
+		return ` AND EXISTS(SELECT 1 FROM photo_burst x WHERE x.photo_id=p.id AND x.group_id=?)`, []any{value}, true
+	case "best":
+		// Everything outside a burst, plus the chosen frame of each burst.
+		return ` AND (NOT EXISTS(SELECT 1 FROM photo_burst x WHERE x.photo_id=p.id)
+		   OR EXISTS(SELECT 1 FROM photo_burst x JOIN burst_groups g ON g.id=x.group_id
+		     WHERE x.photo_id=p.id AND g.best_photo_id=p.id))`, nil, true
+	case "dropped":
+		// Frames a human or the ranker passed over. Nothing is deleted; this is
+		// a view, which is why "open everything" always stays possible.
+		return ` AND EXISTS(SELECT 1 FROM photo_burst x JOIN burst_groups g ON g.id=x.group_id
+		   WHERE x.photo_id=p.id AND g.best_photo_id<>'' AND g.best_photo_id<>p.id)`, nil, true
+	}
+	return "", nil, true
 }
 
 func (a *API) signRead(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,327 @@
+package httpapi
+
+// Family-facing endpoints for the optional analysis module. These are the
+// views the shell shows when FACE_ENABLED is on; they read only the small
+// results the worker projects into the main database.
+//
+// The rule the whole feature rests on lives here: a human action (rename,
+// merge, delete) writes to the main database and is never undone by a later
+// automated run. Merging keeps a tombstone (`merged_into`) instead of deleting
+// the row, because the worker still holds a centroid and embedding mappings for
+// that id and needs to observe the redirect. Because the links are never moved,
+// undoing a merge is a single UPDATE rather than a rebuild.
+
+import (
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+)
+
+type Person struct {
+	ID           string `json:"id"`
+	Label        string `json:"label"`
+	CoverURL     string `json:"cover_url"`
+	CoverPhotoID string `json:"cover_photo_id"`
+	PhotoCount   int    `json:"photo_count"`
+	UpdatedAt    string `json:"updated_at"`
+}
+
+// personPhotoCount counts distinct photos attributed to this person, including
+// anyone merged into them, ignoring rejected matches and trashed photos.
+// Merging writes only a tombstone, so the links of an absorbed person stay
+// exactly where they were and are reached by joining through the owner.
+const personPhotoCount = `(SELECT COUNT(DISTINCT pp.photo_id) FROM photo_people pp
+   JOIN people owner ON owner.id=pp.person_id
+   JOIN photos ph ON ph.id=pp.photo_id
+   WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
+     AND pp.state!='rejected' AND ph.deleted_at IS NULL)`
+
+func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.updated_at,
+	 `+personPhotoCount+`,
+	 COALESCE(NULLIF(p.cover_photo_id,''),
+	   (SELECT pp.photo_id FROM photo_people pp
+	      JOIN people owner ON owner.id=pp.person_id
+	      JOIN photos ph ON ph.id=pp.photo_id
+	      WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
+	        AND pp.state!='rejected' AND ph.deleted_at IS NULL
+	      ORDER BY pp.score DESC, pp.updated_at DESC LIMIT 1),'')
+	 FROM people p
+	 WHERE p.deleted_at IS NULL AND p.merged_into=''
+	   -- A person that was claimed but never got a photo is a leftover from an
+	   -- interrupted run: the worker asks for an id before it knows whether the
+	   -- write will succeed. Showing empty shells would make the roster look
+	   -- broken, so they are hidden until they hold something. They stay in the
+	   -- integration listing, where the worker can still claim them back.
+	   AND (p.label<>'' OR EXISTS(SELECT 1 FROM photo_people pp2 WHERE pp2.person_id=p.id
+	     OR pp2.person_id IN (SELECT id FROM people m WHERE m.merged_into=p.id)))
+	 ORDER BY (p.label=''), p.label, p.created_at`)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer rows.Close()
+	items := make([]Person, 0)
+	coverIDs := make([]string, 0)
+	for rows.Next() {
+		var item Person
+		if err := rows.Scan(&item.ID, &item.Label, &item.UpdatedAt, &item.PhotoCount, &item.CoverPhotoID); err != nil {
+			a.internal(w, err)
+			return
+		}
+		items = append(items, item)
+		coverIDs = append(coverIDs, item.CoverPhotoID)
+	}
+	// One query for every cover, so a long roster does not become N+1 round trips.
+	keys := a.thumbKeys(r, coverIDs)
+	for index := range items {
+		if key := keys[items[index].CoverPhotoID]; key != "" {
+			items[index].CoverURL, _ = a.store.SignRead(r.Context(), key, "")
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// thumbKeys resolves a batch of photo ids to their thumbnail object keys.
+func (a *API) thumbKeys(r *http.Request, ids []string) map[string]string {
+	out := make(map[string]string, len(ids))
+	unique := uniqueStrings(ids)
+	if len(unique) == 0 {
+		return out
+	}
+	args := toArgs(unique)
+	rows, err := a.db.QueryContext(r.Context(),
+		`SELECT id,thumb_key FROM photos WHERE id IN (`+placeholders(len(unique))+`) AND deleted_at IS NULL`, args...)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, key string
+		if rows.Scan(&id, &key) == nil {
+			out[id] = key
+		}
+	}
+	return out
+}
+
+func (a *API) renamePerson(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Label string `json:"label"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	label := strings.TrimSpace(input.Label)
+	if len([]rune(label)) > 40 {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+		return
+	}
+	result, err := a.db.ExecContext(r.Context(),
+		`UPDATE people SET label=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+		label, now(), chi.URLParam(r, "personID"))
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if rowsAffected(result) == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// mergePerson folds `id` into `into`. Only a tombstone is written: the links
+// stay where they are, so the operation is reversible and cannot lose a score,
+// a rejection or a locked row.
+func (a *API) mergePerson(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Into string `json:"into"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	source := chi.URLParam(r, "personID")
+	target := strings.TrimSpace(input.Into)
+	if source == "" || target == "" || source == target {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	// Both ends must be visible: merging into an absorbed person would create a
+	// chain, and every count and filter assumes depth one.
+	var keepLabel, keepCover, sourceLabel, sourceCover string
+	if err := tx.QueryRowContext(r.Context(),
+		`SELECT label,cover_photo_id FROM people WHERE id=? AND deleted_at IS NULL AND merged_into=''`, target).
+		Scan(&keepLabel, &keepCover); err != nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+	if err := tx.QueryRowContext(r.Context(),
+		`SELECT label,cover_photo_id FROM people WHERE id=? AND deleted_at IS NULL AND merged_into=''`, source).
+		Scan(&sourceLabel, &sourceCover); err != nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+
+	// Everyone already folded into the source is re-pointed at the target, so a
+	// chain can never form. The list is logged so an undo can put them back.
+	flattened := make([]string, 0)
+	rows, err := tx.QueryContext(r.Context(),
+		`SELECT id FROM people WHERE merged_into=? AND deleted_at IS NULL`, source)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil {
+			flattened = append(flattened, id)
+		}
+	}
+	rows.Close()
+
+	timestamp := now()
+	for _, id := range flattened {
+		if _, err := tx.ExecContext(r.Context(),
+			`UPDATE people SET merged_into=?,updated_at=? WHERE id=?`, target, timestamp, id); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
+	if keepLabel == "" {
+		keepLabel = sourceLabel
+	}
+	if keepCover == "" {
+		keepCover = sourceCover
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		`UPDATE people SET label=?,cover_photo_id=?,updated_at=? WHERE id=?`, keepLabel, keepCover, timestamp, target); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		`UPDATE people SET merged_into=?,updated_at=? WHERE id=?`, target, timestamp, source); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		`DELETE FROM people_links WHERE a=? OR b=? OR a=? OR b=?`, source, source, target, target); err != nil {
+		a.internal(w, err)
+		return
+	}
+
+	moved := 0
+	if err := tx.QueryRowContext(r.Context(),
+		`SELECT COUNT(DISTINCT photo_id) FROM photo_people WHERE person_id IN (SELECT id FROM people WHERE id=? OR merged_into=?)`,
+		source, target).Scan(&moved); err != nil && err != sql.ErrNoRows {
+		a.internal(w, err)
+		return
+	}
+	ids := append([]string{source}, flattened...)
+	encoded, _ := json.Marshal(ids)
+	mergeID := newID()
+	if _, err := tx.ExecContext(r.Context(),
+		`INSERT INTO people_merge_log(id,merged_id,into_id,moved_rows,moved_ids,created_at) VALUES(?,?,?,?,?,?)`,
+		mergeID, source, target, moved, string(encoded), timestamp); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"kept": target, "merged": source, "photos": moved, "merge_id": mergeID})
+}
+
+// undoMerge restores the absorbed person (and anyone folded into them) exactly
+// as they were: the links were never moved, so clearing the tombstone is all it
+// takes. Silent no-op rows are impossible because the ids came from the log.
+func (a *API) undoMerge(w http.ResponseWriter, r *http.Request) {
+	mergeID := chi.URLParam(r, "mergeID")
+	var movedIDs string
+	if err := a.db.QueryRowContext(r.Context(),
+		`SELECT moved_ids FROM people_merge_log WHERE id=?`, mergeID).Scan(&movedIDs); err != nil {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(movedIDs), &ids); err != nil || len(ids) == 0 {
+		writeError(w, http.StatusConflict, "MERGE_NOT_UNDOABLE", T(r)("merge_not_undoable"))
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	timestamp := now()
+	for _, id := range ids {
+		if _, err := tx.ExecContext(r.Context(),
+			`UPDATE people SET merged_into='',updated_at=? WHERE id=? AND deleted_at IS NULL`, timestamp, id); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
+	if _, err := tx.ExecContext(r.Context(), `DELETE FROM people_merge_log WHERE id=?`, mergeID); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"restored": len(ids)})
+}
+
+// deletePerson removes a cluster the user does not want, together with anyone
+// merged into it. The photos themselves are never touched: only the attribution
+// rows go, exactly like removing a tag the user does not agree with.
+func (a *API) deletePerson(w http.ResponseWriter, r *http.Request) {
+	personID := chi.URLParam(r, "personID")
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	timestamp := now()
+	if _, err := tx.ExecContext(r.Context(),
+		`DELETE FROM photo_people WHERE person_id IN (SELECT id FROM people WHERE id=? OR merged_into=?)`,
+		personID, personID); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(),
+		`UPDATE people SET deleted_at=?,merged_into='',updated_at=? WHERE merged_into=? AND deleted_at IS NULL`,
+		timestamp, timestamp, personID); err != nil {
+		a.internal(w, err)
+		return
+	}
+	result, err := tx.ExecContext(r.Context(),
+		`UPDATE people SET deleted_at=?,merged_into='',updated_at=? WHERE id=? AND deleted_at IS NULL`,
+		timestamp, timestamp, personID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if rowsAffected(result) == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}

@@ -15,11 +15,16 @@ import (
 )
 
 type Store struct {
-	client    *s3.Client
-	presign   *s3.PresignClient
-	bucket    string
-	readTTL   time.Duration
-	uploadTTL time.Duration
+	client *s3.Client
+	// presign signs against the browser-facing endpoint; presignInternal signs
+	// against the private one. SigV4 signs the Host header, so a caller inside the
+	// private network cannot simply rewrite a public URL: it has to be signed for
+	// the host it will actually reach.
+	presign         *s3.PresignClient
+	presignInternal *s3.PresignClient
+	bucket          string
+	readTTL         time.Duration
+	uploadTTL       time.Duration
 }
 
 func New(ctx context.Context, cfg config.Config) (*Store, error) {
@@ -42,15 +47,45 @@ func New(ctx context.Context, cfg config.Config) (*Store, error) {
 	}
 	client := s3.NewFromConfig(internal, func(o *s3.Options) { o.UsePathStyle = cfg.S3UsePathStyle })
 	publicClient := s3.NewFromConfig(public, func(o *s3.Options) { o.UsePathStyle = cfg.S3UsePathStyle })
-	return &Store{client: client, presign: s3.NewPresignClient(publicClient), bucket: cfg.S3Bucket, readTTL: cfg.ReadSignTTL, uploadTTL: cfg.UploadSignTTL}, nil
+	// A separate client is only worth building when the worker-facing endpoint
+	// differs from the browser-facing one; otherwise reuse the same presigner.
+	internalPresign := s3.NewPresignClient(publicClient)
+	if workerEndpoint := cfg.S3WorkerEndpoint; workerEndpoint != "" && workerEndpoint != cfg.S3PublicEndpoint {
+		workerConfig, err := load(workerEndpoint)
+		if err != nil {
+			return nil, err
+		}
+		workerClient := s3.NewFromConfig(workerConfig, func(o *s3.Options) { o.UsePathStyle = cfg.S3UsePathStyle })
+		internalPresign = s3.NewPresignClient(workerClient)
+	}
+	return &Store{
+		client:          client,
+		presign:         s3.NewPresignClient(publicClient),
+		presignInternal: internalPresign,
+		bucket:          cfg.S3Bucket,
+		readTTL:         cfg.ReadSignTTL,
+		uploadTTL:       cfg.UploadSignTTL,
+	}, nil
 }
 
 func (s *Store) SignRead(ctx context.Context, key string, downloadName string) (string, error) {
+	return s.signRead(ctx, s.presign, key, downloadName)
+}
+
+// SignReadInternal signs a GET against S3_ENDPOINT instead of
+// S3_PUBLIC_ENDPOINT. Only the analysis worker uses this: it lives inside the
+// private network, where the public hostname may not resolve (or may hairpin
+// through the router), and a rewritten URL would fail signature validation.
+func (s *Store) SignReadInternal(ctx context.Context, key string, downloadName string) (string, error) {
+	return s.signRead(ctx, s.presignInternal, key, downloadName)
+}
+
+func (s *Store) signRead(ctx context.Context, client *s3.PresignClient, key string, downloadName string) (string, error) {
 	input := &s3.GetObjectInput{Bucket: &s.bucket, Key: &key}
 	if downloadName != "" {
 		input.ResponseContentDisposition = aws.String(`attachment; filename="` + safeDisposition(downloadName) + `"`)
 	}
-	req, err := s.presign.PresignGetObject(ctx, input, s3.WithPresignExpires(s.readTTL))
+	req, err := client.PresignGetObject(ctx, input, s3.WithPresignExpires(s.readTTL))
 	if err != nil {
 		return "", err
 	}

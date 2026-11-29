@@ -40,8 +40,13 @@ func TestPhotoPaginationLosesNoRow(t *testing.T) {
 	seen := map[string]bool{}
 	cursor := ""
 	for page := 0; page < 20; page++ {
-		query := `SELECT p.id,p.album_id,p.name,p.mime,p.size,p.width,p.height,p.taken_at,p.thumb_key,p.contributor
-		          FROM photos p WHERE p.deleted_at IS NULL`
+		query := `SELECT p.id,p.album_id,p.name,p.mime,p.size,p.width,p.height,p.taken_at,p.thumb_key,p.contributor,
+		          COALESCE(bg.size,0),COALESCE(pb.rank,0),
+		          CASE WHEN bg.best_photo_id<>'' AND bg.best_photo_id=p.id THEN 1 ELSE 0 END
+		          FROM photos p
+		          LEFT JOIN photo_burst pb ON pb.photo_id=p.id
+		          LEFT JOIN burst_groups bg ON bg.id=pb.group_id
+		          WHERE p.deleted_at IS NULL`
 		args := []any{}
 		if cursor != "" {
 			query += ` AND (p.taken_at<? OR (p.taken_at=? AND p.id<?))`

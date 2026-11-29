@@ -335,6 +335,12 @@ func (a *API) purgePhotos(ctx context.Context, ids []string) (int, []string) {
 		}
 		removed++
 	}
+	// Child rows (photo_people, photo_burst, photo_tags, photo_analysis) go with
+	// the photo through ON DELETE CASCADE. A burst group can outlive its members
+	// when every frame in it was purged, so drop the now-empty groups.
+	if removed > 0 {
+		_, _ = a.db.ExecContext(ctx, `DELETE FROM burst_groups WHERE NOT EXISTS (SELECT 1 FROM photo_burst pb WHERE pb.group_id=burst_groups.id)`)
+	}
 	return removed, failed
 }
 
