@@ -38,10 +38,15 @@ export function SettingsPage({ role, dark, onTheme, onLogout }: {
     window.setTimeout(() => setNameSaved(false), 2200);
   }
 
+  // A 620px column inside a 1580px page: without `mx-auto` it sat against the
+  // left edge while the title stretched across the full width, so the heading and
+  // the controls below it started at two different places. The heading belongs
+  // inside the column for the same reason — it is this page's title, not a
+  // full-width banner.
   return <div className="page settings-compact">
-    <PageHeading title={t('settings.title')} description={t('settings.description')} />
+    <div className="max-w-[620px] mx-auto">
+      <PageHeading title={t('settings.title')} description={t('settings.description')} />
 
-    <div className="max-w-[620px]">
       <div className="flex items-center gap-3 p-4 rounded-xl bg-soft">
         <span className="w-10 h-10 grid place-items-center rounded-[10px] bg-accent-soft text-accent"><ShieldCheck className="icon" /></span>
         <div className="flex-1">
