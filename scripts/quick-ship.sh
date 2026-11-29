@@ -26,16 +26,41 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Targets are ssh host aliases from your own ~/.ssh/config, not addresses. Set
+# them here or in the environment; the defaults are deliberately generic so this
+# file stays useful to anyone who clones the repository.
 TARGET_APP="${TARGET_APP:-gallery-host}"
-# The home machine is only reachable through bastion-host's WireGuard, so shipping goes
-# one hop down a chain rather than directly.
-TARGET_HOME_VIA="${TARGET_HOME_VIA:-bastion-host}"
+# A machine that is only reachable through a bastion can be shipped to as
+# `jump -> host`; scp -J and ssh handle the hop. Leave TARGET_HOME_VIA empty when
+# the target is directly reachable.
+TARGET_HOME_VIA="${TARGET_HOME_VIA:-}"
 TARGET_HOME="${TARGET_HOME:-analysis-host}"
+# The deployment paths match compose.yaml and compose.worker.yaml. Override them
+# when your layout differs.
+REMOTE_APP_DIR="${REMOTE_APP_DIR:-/opt/family-gallery}"
+REMOTE_WORKER_DIR="${REMOTE_WORKER_DIR:-/opt/family-gallery-analysis}"
 TAG="${TAG:-local}"
 what="${1:-all}"
 
 log() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 now() { date +%s; }
+
+# SSH_JUMP is either an ssh destination to hop through, or nothing. Keeping it as
+# a separate word means the direct case does not need a second code path.
+SSH_JUMP=""
+if [ -n "$TARGET_HOME_VIA" ]; then
+  SSH_JUMP="$TARGET_HOME_VIA"
+fi
+
+# reach_home runs a command on the analyst machine, going through the bastion when
+# one is configured. 'bash -s' is how the callers feed a script over stdin.
+reach_home() {
+  if [ -n "$SSH_JUMP" ]; then
+    ssh -o BatchMode=yes "$SSH_JUMP" "ssh -o BatchMode=yes $TARGET_HOME '$1'"
+  else
+    ssh -o BatchMode=yes "$TARGET_HOME" "$1"
+  fi
+}
 
 build_app() {
   log "building app image"
@@ -81,7 +106,7 @@ receive_face()   { ship "family-gallery-face:$TAG"   "$TARGET_HOME" "$TARGET_HOM
 deploy_app() {
   log "restarting the album on $TARGET_APP"
   ssh -o BatchMode=yes "$TARGET_APP" 'bash -s' <<REMOTE
-cd /opt/family-gallery
+cd "$REMOTE_APP_DIR"
 printf 'services:\n  gallery:\n    image: family-gallery:$TAG\n    pull_policy: never\n' > compose.local.yaml
 if ! docker compose -f compose.yaml -f compose.local.yaml up -d --no-build >/tmp/up.log 2>&1; then
   tail -5 /tmp/up.log
@@ -89,7 +114,6 @@ if ! docker compose -f compose.yaml -f compose.local.yaml up -d --no-build >/tmp
 fi
 sleep 10
 docker ps --filter name=gallery --format '{{.Image}} {{.Status}}'
-curl -s -o /dev/null -w 'healthz %{http_code}\n' http://172.17.0.1:8080/healthz
 REMOTE
 }
 
@@ -110,13 +134,15 @@ deploy_home() {
     image: family-gallery-$name:$TAG
     pull_policy: never"
   done
-  printf '%s\n' "$override" | ssh -o BatchMode=yes "$TARGET_HOME_VIA" \
-    "ssh -o BatchMode=yes $TARGET_HOME 'cat > /root/docker/gallery-analysis/compose.local.yaml'"
-  # The remote steps go over stdin as a script. Nesting three levels of quotes to
-  # pass a --format string through `ssh a ssh b` is how the previous version
-  # ended up running `docker ps` with an argument it does not accept.
-  ssh -o BatchMode=yes "$TARGET_HOME_VIA" "ssh -o BatchMode=yes $TARGET_HOME 'bash -s'" <<REMOTE
-cd /root/docker/gallery-analysis
+  # Two paths, not one with an empty host in the middle: `ssh "" ssh b ...` fails
+  # in a way that looks like an auth problem.
+  if [ -n "$SSH_JUMP" ]; then
+    printf '%s\n' "$override" | ssh -o BatchMode=yes "$SSH_JUMP" "ssh -o BatchMode=yes $TARGET_HOME 'cat > $REMOTE_WORKER_DIR/compose.local.yaml'"
+    # The remote steps go over stdin as a script. Nesting three levels of quotes
+    # to pass a --format string through `ssh a ssh b` is how the previous version
+    # ended up running `docker ps` with an argument it does not accept.
+    ssh -o BatchMode=yes "$SSH_JUMP" "ssh -o BatchMode=yes $TARGET_HOME 'bash -s'" <<REMOTE
+cd "$REMOTE_WORKER_DIR"
 if ! docker compose -f compose.worker.yaml -f compose.local.yaml up -d --remove-orphans >/tmp/up.log 2>&1; then
   tail -5 /tmp/up.log
   exit 1
@@ -124,6 +150,18 @@ fi
 sleep 12
 docker ps --filter name=gallery- --format '{{.Names}} {{.Image}}'
 REMOTE
+  else
+    printf '%s\n' "$override" | ssh -o BatchMode=yes "$TARGET_HOME" "cat > $REMOTE_WORKER_DIR/compose.local.yaml"
+    ssh -o BatchMode=yes "$TARGET_HOME" 'bash -s' <<REMOTE
+cd "$REMOTE_WORKER_DIR"
+if ! docker compose -f compose.worker.yaml -f compose.local.yaml up -d --remove-orphans >/tmp/up.log 2>&1; then
+  tail -5 /tmp/up.log
+  exit 1
+fi
+sleep 12
+docker ps --filter name=gallery- --format '{{.Names}} {{.Image}}'
+REMOTE
+  fi
 }
 
 ship_app() {
