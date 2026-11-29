@@ -271,3 +271,36 @@ func TestMovingAPhotoThatArrivedThroughAMerge(t *testing.T) {
 		t.Fatalf("target bbox=%q state=%q, want the source geometry carried over", bbox, state)
 	}
 }
+
+// The integration listing is what the worker reads every cycle, and a column
+// added to the query without its Scan destination took the whole endpoint down
+// with a 500 that no test noticed. This pins the shape of the row.
+func TestIntegrationPeopleReportsTheEpoch(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPerson(t, api, "pe1")
+	if _, err := api.db.Exec(`UPDATE people SET label='Grandma', centroid_epoch=6 WHERE id='pe1'`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	recorder := httptest.NewRecorder()
+	api.integrationPeople(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/integrations/people", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var body struct {
+		Items []struct {
+			ID            string `json:"id"`
+			Label         string `json:"label"`
+			Suspect       bool   `json:"suspect"`
+			CentroidEpoch int    `json:"centroid_epoch"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("got %d people", len(body.Items))
+	}
+	if body.Items[0].Label != "Grandma" || body.Items[0].CentroidEpoch != 6 {
+		t.Fatalf("row = %+v", body.Items[0])
+	}
+}

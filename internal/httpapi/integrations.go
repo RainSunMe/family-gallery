@@ -236,7 +236,8 @@ func (a *API) integrationPeople(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item integrationPerson
 		if err := rows.Scan(&item.ID, &item.Label, &item.CoverPhotoID, &item.MergedInto,
-			&item.DeletedAt, &item.CreatedAt, &item.UpdatedAt, &item.PhotoCount, &item.Suspect); err != nil {
+			&item.DeletedAt, &item.CreatedAt, &item.UpdatedAt, &item.PhotoCount, &item.Suspect,
+			&item.CentroidEpoch); err != nil {
 			a.internal(w, err)
 			return
 		}
