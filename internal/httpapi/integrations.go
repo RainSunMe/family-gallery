@@ -208,8 +208,12 @@ type integrationPerson struct {
 	MergedInto   string `json:"merged_into"`
 	DeletedAt    string `json:"deleted_at"`
 	PhotoCount   int    `json:"photo_count"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	// Suspect marks a cluster the worker believes is a bystander. The interface
+	// shows those in a separate place, and the worker reads the flag back so a
+	// decision a person overrode is not made again.
+	Suspect   bool   `json:"suspect"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // integrationPeople returns the whole roster. Household scale is tens of people,
@@ -217,7 +221,7 @@ type integrationPerson struct {
 // rename landing in the same second.
 func (a *API) integrationPeople(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.cover_photo_id,p.merged_into,
-	 COALESCE(p.deleted_at,''),p.created_at,p.updated_at, `+personPhotoCount+`
+	 COALESCE(p.deleted_at,''),p.created_at,p.updated_at, `+personPhotoCount+`, p.suspect
 	 FROM people p ORDER BY p.created_at`)
 	if err != nil {
 		a.internal(w, err)
@@ -228,7 +232,7 @@ func (a *API) integrationPeople(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item integrationPerson
 		if err := rows.Scan(&item.ID, &item.Label, &item.CoverPhotoID, &item.MergedInto,
-			&item.DeletedAt, &item.CreatedAt, &item.UpdatedAt, &item.PhotoCount); err != nil {
+			&item.DeletedAt, &item.CreatedAt, &item.UpdatedAt, &item.PhotoCount, &item.Suspect); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -361,6 +365,14 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 			Frontal    float64 `json:"frontal"`
 			CoverScore float64 `json:"cover_score"`
 		} `json:"people"`
+		// Strangers is the worker's opinion about which clusters are bystanders,
+		// sent whole on every batch rather than incrementally: it depends on the
+		// names, so renaming one person can change the verdict for many others.
+		// A person's own decision always wins, which is why `cleared` exists.
+		Strangers []struct {
+			PersonID string `json:"person_id"`
+			Suspect  bool   `json:"suspect"`
+		} `json:"strangers"`
 	}
 	if !decodeJSONLimit(w, r, &input, maxResultsBytes) {
 		return
@@ -370,7 +382,7 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
 		return
 	}
-	total := len(input.Analysis) + len(input.Tags) + len(input.Bursts) + len(input.People)
+	total := len(input.Analysis) + len(input.Tags) + len(input.Bursts) + len(input.People) + len(input.Strangers)
 	if total == 0 {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
 		return
@@ -394,7 +406,7 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	timestamp := now()
-	applied := map[string]int{"analysis": 0, "tags": 0, "bursts": 0, "people": 0}
+	applied := map[string]int{"analysis": 0, "tags": 0, "bursts": 0, "people": 0, "strangers": 0}
 
 	for _, item := range input.Analysis {
 		if item.PhotoID == "" {
@@ -502,6 +514,29 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applied["people"] += rowsAffected(res)
+	}
+	// Bystander flags. Only unnamed clusters are eligible: a name is a person
+	// saying "this one is real", and no similarity score outranks that.
+	//
+	// A named person is always cleared, so naming a stranger the worker flagged
+	// removes the flag on the next batch instead of leaving it stuck.
+	for _, item := range input.Strangers {
+		if item.PersonID == "" {
+			continue
+		}
+		suspect := 0
+		if item.Suspect {
+			suspect = 1
+		}
+		res, err := tx.ExecContext(r.Context(),
+			`UPDATE people SET suspect=?,updated_at=?
+			  WHERE id=? AND deleted_at IS NULL AND merged_into='' AND label=''`,
+			suspect, timestamp, item.PersonID)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		applied["strangers"] += rowsAffected(res)
 	}
 	// A burst that shrank below two frames is emptied by an explicit post with no
 	// members; sweep those rows here so a shrinking group cannot linger as a

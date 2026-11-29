@@ -200,6 +200,8 @@ type apiPerson struct {
 	Label      string `json:"label"`
 	MergedInto string `json:"merged_into"`
 	DeletedAt  string `json:"deleted_at"`
+	PhotoCount int    `json:"photo_count"`
+	Suspect    bool   `json:"suspect"`
 	UpdatedAt  string `json:"updated_at"`
 }
 
@@ -312,7 +314,8 @@ func (r *runner) cycle(ctx context.Context) error {
 		return nil
 	}
 
-	if err := r.syncPeople(ctx); err != nil {
+	people, err := r.syncPeople(ctx)
+	if err != nil {
 		return fmt.Errorf("sync people: %w", err)
 	}
 
@@ -339,8 +342,16 @@ func (r *runner) cycle(ctx context.Context) error {
 		return err
 	}
 	bursts := r.bursts()
-	if len(bursts) > 0 {
-		if err := r.post(ctx, resultsPayload{Version: r.cfg.AnalyzerVersion, Owner: r.cfg.Owner, Bursts: bursts}); err != nil {
+	// The bystander verdict depends on the names and on the centroids, so it is
+	// recomputed here and sent alongside the groups. It is also the only part of
+	// this cycle that can produce work with no photograph pending: naming a person
+	// changes the verdict for bystanders that were already measured.
+	strangers := r.strangers(people)
+	if len(bursts) > 0 || len(strangers) > 0 {
+		if err := r.post(ctx, resultsPayload{
+			Version: r.cfg.AnalyzerVersion, Owner: r.cfg.Owner,
+			Bursts: bursts, Strangers: strangers,
+		}); err != nil {
 			return err
 		}
 	}
@@ -444,13 +455,14 @@ func (r *runner) acquireLease(ctx context.Context) bool {
 }
 
 // syncPeople mirrors the roster locally. Full list, not incremental: a household
-// has tens of people, and a full list cannot miss a rename.
-func (r *runner) syncPeople(ctx context.Context) error {
+// has tens of people, and a full list cannot miss a rename. The list is returned
+// because the bystander verdict is computed from it.
+func (r *runner) syncPeople(ctx context.Context) ([]apiPerson, error) {
 	var people struct {
 		Items []apiPerson `json:"items"`
 	}
 	if err := r.client.do(ctx, http.MethodGet, "/api/v1/integrations/people", nil, &people); err != nil {
-		return err
+		return nil, err
 	}
 	visible := map[string]bool{}
 	// A name is the user saying "this person exists". Their unconfirmed rows are
@@ -486,7 +498,7 @@ func (r *runner) syncPeople(ctx context.Context) error {
 			path += "?cursor=" + url.QueryEscape(cursor)
 		}
 		if err := r.client.do(ctx, http.MethodGet, path, nil, &links); err != nil {
-			return err
+			return nil, err
 		}
 		for _, link := range links.Items {
 			key := link.PhotoID + "|" + link.PersonID
@@ -515,7 +527,7 @@ func (r *runner) syncPeople(ctx context.Context) error {
 		}
 		cursor = links.NextCursor
 	}
-	return nil
+	return people.Items, nil
 }
 
 // fetchCatalog walks the created_at cursor. The cursor is only trusted after a

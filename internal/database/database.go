@@ -179,6 +179,12 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		// instead of a full re-analysis of every photograph.
 		`ALTER TABLE photo_people ADD COLUMN frontal REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE photo_people ADD COLUMN cover_score REAL NOT NULL DEFAULT 0`,
+		// A cluster with one photograph and no resemblance to anyone named is a
+		// bystander far more often than it is a relative. It is a flag, not a
+		// deletion: the centroid stays, so the same person is still matched when
+		// they appear again, and one photograph is not enough evidence to throw
+		// away a row that a human may still want.
+		`ALTER TABLE people ADD COLUMN suspect INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.ExecContext(ctx, statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
 			db.Close()

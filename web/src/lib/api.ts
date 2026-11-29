@@ -18,7 +18,13 @@ export type Person = {
   id: string; label: string; cover_url: string; cover_thumb_url?: string; cover_photo_id: string;
   /** Face box in the cover photo, "x,y,w,h" as fractions. Absent = show the whole thumbnail. */
   cover_bbox?: string;
-  photo_count: number; updated_at: string;
+  photo_count: number;
+  /**
+   * The worker believes this cluster is a bystander rather than a family member.
+   * The roster hides those; they are listed separately so one can be rescued.
+   */
+  suspect?: boolean;
+  updated_at: string;
 };
 export type AnalysisStatus = {
   configured: boolean; photos: number; analyzed: number; burst_groups: number;
@@ -99,7 +105,10 @@ export const listPhotos = (albumId = '', type = 'all', cursor = '', facet = '', 
 };
 // People are only populated when the optional analysis worker has run; an empty
 // list is a normal state, not an error.
-export const listPeople = () => api<{ items: Person[] }>('/people');
+export const listPeople = (include?: 'suspect') => api<{ items: Person[] }>(include ? `/people?include=${include}` : '/people');
+// Rescues a cluster the worker flagged as a bystander. Only the flag changes, so
+// the same face is still matched to this person next time it appears.
+export const keepPerson = (id: string) => api<{ updated: boolean }>(`/people/${id}/keep`, { method: 'POST', body: '{}' });
 export const renamePerson = (id: string, label: string) => api<{ updated: boolean }>(`/people/${id}`, { method: 'PATCH', body: JSON.stringify({ label }) });
 // Overrides the automatic portrait. The server rejects a photo this person does
 // not appear in, so a wrong id cannot make the roster show a stranger's face.

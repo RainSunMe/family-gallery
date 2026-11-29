@@ -3,7 +3,7 @@ import { useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Pencil, Users } from 'lucide-react';
 import {
-  deletePerson, listPeople, listPhotos, mergePerson, renamePerson, setPersonCover,
+  deletePerson, keepPerson, listPeople, listPhotos, mergePerson, renamePerson, setPersonCover,
   type Person, type Photo,
 } from '../lib/api';
 import { useT } from '../lib/i18n';
@@ -54,6 +54,12 @@ export function PeoplePage({ onToast }: { onToast: (message: string) => void }) 
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data, isLoading, error } = useQuery({ queryKey: ['people'], queryFn: async () => (await listPeople()).items });
+  // Kept apart from the roster: these are the clusters the worker thinks are
+  // passers-by. Loading them is a separate request so the roster stays small and
+  // the extra list is only fetched when it is asked for.
+  const { data: strangerData } = useQuery({ queryKey: ['people', 'suspect'], queryFn: async () => (await listPeople('suspect')).items });
+  const strangers = useMemo(() => strangerData ?? [], [strangerData]);
+  const [showStrangers, setShowStrangers] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [renaming, setRenaming] = useState<Person | null>(null);
   const [merging, setMerging] = useState(false);
@@ -122,7 +128,57 @@ export function PeoplePage({ onToast }: { onToast: (message: string) => void }) 
       <Pencil className="w-3.5 h-3.5" />
       <span>{t('people.renameDescription')}</span>
     </div>}
+
+    {/* A separate door rather than a filter on the grid: these are not people the
+        household failed to name, they are faces the worker thinks are strangers,
+        and mixing them in would make the roster's own count untrustworthy. */}
+    {strangers.length > 0 && <div className="mt-6">
+      <button type="button" className="btn btn-secondary" onClick={() => setShowStrangers(true)}>
+        <Users className="w-4 h-4" />
+        {t('people.strangersOpen', { count: strangers.length })}
+      </button>
+    </div>}
+
+    {showStrangers && <StrangersDialog people={strangers} onClose={() => setShowStrangers(false)} onKept={message => {
+      void queryClient.invalidateQueries({ queryKey: ['people'] });
+      void queryClient.invalidateQueries({ queryKey: ['people', 'suspect'] });
+      onToast(message);
+    }} />}
   </div>;
+}
+
+// StrangersDialog lists the bystander candidates so one can be pulled back onto
+// the roster. Nothing here deletes: the row and its centroid stay, which is what
+// lets the same face be recognised again later.
+function StrangersDialog({ people, onClose, onKept }: { people: Person[]; onClose: () => void; onKept: (message: string) => void }) {
+  const t = useT();
+  const [busy, setBusy] = useState('');
+  const keep = async (person: Person) => {
+    setBusy(person.id);
+    try {
+      await keepPerson(person.id);
+      onKept(t('people.strangersKept'));
+    } finally {
+      setBusy('');
+    }
+  };
+  return <Dialog title={t('people.strangersTitle')} description={t('people.strangersDescription')} onClose={() => { if (!busy) onClose(); }}>
+    {people.length === 0
+      ? <p className="text-[12.5px] text-muted">{t('people.strangersEmpty')}</p>
+      : <div className="people-grid">
+        {people.map(person => <div key={person.id} className="person-card">
+          {person.cover_url ? <PersonCover person={person} /> : <span className="person-placeholder"><Users className="w-7 h-7" /></span>}
+          <span className="person-meta">
+            <span className="person-count">{t('people.photoCount', { count: person.photo_count })}</span>
+          </span>
+          <button type="button" className="btn btn-secondary w-full mt-2" disabled={busy === person.id}
+            onClick={() => void keep(person)}>{t('people.strangersKeep')}</button>
+        </div>)}
+      </div>}
+    <div className="dialog-actions">
+      <button className="btn btn-secondary" onClick={onClose} disabled={!!busy}>{t('common.close')}</button>
+    </div>
+  </Dialog>;
 }
 
 function PersonCover({ person }: { person: Person }) {

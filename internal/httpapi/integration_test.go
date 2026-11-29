@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/RainSunMe/family-gallery/internal/config"
 	"github.com/RainSunMe/family-gallery/internal/database"
+	"github.com/RainSunMe/family-gallery/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -25,7 +27,18 @@ func newIntegrationAPI(t *testing.T) *API {
 	if _, err := db.Exec(`INSERT INTO albums(id,name,created_at,updated_at) VALUES('a','a','t','t')`); err != nil {
 		t.Fatalf("seed album: %v", err)
 	}
-	return &API{db: db, cfg: config.Config{AnalysisBatch: 200}, log: slog.New(slog.NewTextHandler(discard{}, nil))}
+	// A store exists so handlers that sign a thumbnail can run. Constructing one
+	// does not contact the bucket: presigning is local arithmetic, which is what
+	// makes it acceptable in a test at all.
+	store, err := storage.New(context.Background(), config.Config{
+		S3Endpoint: "http://localhost:3900", S3Region: "garage", S3Bucket: "test",
+		S3AccessKey: "key", S3SecretKey: "secret", S3UsePathStyle: true,
+		ReadSignTTL: time.Minute,
+	})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	return &API{db: db, cfg: config.Config{AnalysisBatch: 200}, log: slog.New(slog.NewTextHandler(discard{}, nil)), store: store}
 }
 
 type discard struct{}

@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -158,5 +160,129 @@ func TestPatchPersonWithoutFieldsIsRejected(t *testing.T) {
 	personRouter(api).ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", recorder.Code)
+	}
+}
+
+// Naming someone settles the bystander question: leaving the flag on would keep
+// the person just named in the discard pile.
+func TestNamingAPersonClearsTheStrangerFlag(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPerson(t, api, "pe1")
+	if _, err := api.db.Exec(`UPDATE people SET suspect=1 WHERE id='pe1'`); err != nil {
+		t.Fatalf("seed flag: %v", err)
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPatch, "/people/pe1", strings.NewReader(`{"label":"Grandma"}`))
+	request.Header.Set("Content-Type", "application/json")
+	personRouter(api).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var suspect int
+	if err := api.db.QueryRow(`SELECT suspect FROM people WHERE id='pe1'`).Scan(&suspect); err != nil {
+		t.Fatalf("read flag: %v", err)
+	}
+	if suspect != 0 {
+		t.Fatalf("suspect = %d, want the flag cleared", suspect)
+	}
+}
+
+// The worker may not flag a named person, however low the similarity: a name is a
+// human saying "this is real".
+func TestWorkerCannotFlagANamedPerson(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPerson(t, api, "pe1")
+	if _, err := api.db.Exec(`UPDATE people SET label='Grandma' WHERE id='pe1'`); err != nil {
+		t.Fatalf("seed label: %v", err)
+	}
+	if code := callResults(t, api, `{"version":"v4","strangers":[{"person_id":"pe1","suspect":true}]}`); code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	var suspect int
+	if err := api.db.QueryRow(`SELECT suspect FROM people WHERE id='pe1'`).Scan(&suspect); err != nil {
+		t.Fatalf("read flag: %v", err)
+	}
+	if suspect != 0 {
+		t.Fatalf("a named person was flagged")
+	}
+}
+
+// The flag can be set and cleared, and clearing it is what "not a passer-by" does.
+func TestStrangerFlagRoundTrip(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPerson(t, api, "pe1")
+	if _, err := api.db.Exec(`INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,updated_at) VALUES('ph1','pe1','ai','suggested',0.5,'0.1,0.1,0.2,0.2','t')`); err != nil {
+		t.Fatalf("seed link: %v", err)
+	}
+	if code := callResults(t, api, `{"version":"v4","strangers":[{"person_id":"pe1","suspect":true}]}`); code != http.StatusOK {
+		t.Fatalf("set status %d", code)
+	}
+	var suspect int
+	if err := api.db.QueryRow(`SELECT suspect FROM people WHERE id='pe1'`).Scan(&suspect); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if suspect != 1 {
+		t.Fatalf("suspect = %d, want 1", suspect)
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/people/pe1/keep", nil)
+	routeContext := chi.NewRouteContext()
+	routeContext.URLParams.Add("personID", "pe1")
+	request = request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, routeContext))
+	api.keepPerson(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("keep status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	if err := api.db.QueryRow(`SELECT suspect FROM people WHERE id='pe1'`).Scan(&suspect); err != nil {
+		t.Fatalf("re-read: %v", err)
+	}
+	if suspect != 0 {
+		t.Fatalf("suspect = %d after keeping, want 0", suspect)
+	}
+}
+
+// The roster hides bystanders; the separate listing shows only them.
+func TestStrangerListingIsSeparateFromTheRoster(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPhoto(t, api, "ph2", "2026-01-01T00:00:02Z")
+	seedPerson(t, api, "family")
+	seedPerson(t, api, "passer")
+	if _, err := api.db.Exec(`INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,updated_at) VALUES
+		('ph1','family','ai','suggested',0.9,'0.1,0.1,0.2,0.2','t'),
+		('ph2','passer','ai','suggested',0.5,'0.2,0.2,0.1,0.1','t')`); err != nil {
+		t.Fatalf("seed links: %v", err)
+	}
+	if _, err := api.db.Exec(`UPDATE people SET label='Grandma' WHERE id='family'`); err != nil {
+		t.Fatalf("name: %v", err)
+	}
+	if code := callResults(t, api, `{"version":"v4","strangers":[{"person_id":"passer","suspect":true}]}`); code != http.StatusOK {
+		t.Fatalf("flag status %d", code)
+	}
+
+	roster := httptest.NewRecorder()
+	api.listPeople(roster, httptest.NewRequest(http.MethodGet, "/api/v1/people", nil))
+	if roster.Code != http.StatusOK {
+		t.Fatalf("roster status %d", roster.Code)
+	}
+	var body struct {
+		Items []Person `json:"items"`
+	}
+	if err := json.Unmarshal(roster.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Items) != 1 || body.Items[0].ID != "family" {
+		t.Fatalf("roster = %+v, want only the named person", body.Items)
+	}
+
+	listing := httptest.NewRecorder()
+	api.listPeople(listing, httptest.NewRequest(http.MethodGet, "/api/v1/people?include=suspect", nil))
+	if err := json.Unmarshal(listing.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode listing: %v", err)
+	}
+	if len(body.Items) != 1 || body.Items[0].ID != "passer" {
+		t.Fatalf("suspect listing = %+v, want only the passer-by", body.Items)
 	}
 }

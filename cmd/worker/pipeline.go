@@ -13,12 +13,13 @@ import (
 
 // Payloads mirror the integration API exactly (internal/httpapi/integrations.go).
 type resultsPayload struct {
-	Version  string          `json:"version"`
-	Owner    string          `json:"owner"`
-	Producer string          `json:"producer"`
-	Analysis []analysisEntry `json:"analysis"`
-	Bursts   []burstEntry    `json:"bursts"`
-	People   []peopleEntry   `json:"people"`
+	Version   string          `json:"version"`
+	Owner     string          `json:"owner"`
+	Producer  string          `json:"producer"`
+	Analysis  []analysisEntry `json:"analysis"`
+	Bursts    []burstEntry    `json:"bursts"`
+	People    []peopleEntry   `json:"people"`
+	Strangers []strangerFlag  `json:"strangers"`
 }
 
 type analysisEntry struct {

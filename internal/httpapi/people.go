@@ -34,7 +34,11 @@ type Person struct {
 	// the interface falls back to the plain thumbnail.
 	CoverBBox  string `json:"cover_bbox,omitempty"`
 	PhotoCount int    `json:"photo_count"`
-	UpdatedAt  string `json:"updated_at"`
+	// Suspect is the worker's opinion that this cluster is a bystander rather
+	// than a family member. The roster hides those by default; `?include=suspect`
+	// lists only them, which is where a person goes to rescue one.
+	Suspect   bool   `json:"suspect"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // personPhotoCount counts distinct photos attributed to this person, including
@@ -69,9 +73,18 @@ const personCoverExpr = `COALESCE((SELECT pp.photo_id || '|' || pp.bbox FROM pho
             (pp.bbox<>'') DESC, pp.cover_score DESC, pp.score DESC, pp.updated_at DESC LIMIT 1),'')`
 
 func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
+	// The roster shows family; `?include=suspect` shows only the clusters the
+	// worker thinks are bystanders, which is the place a person goes to rescue one.
+	// Both are visible in the integration listing, so a flag never hides a row
+	// from the worker that produced it.
+	suspectsOnly := strings.TrimSpace(r.URL.Query().Get("include")) == "suspect"
+	suspectClause := `AND p.suspect=0`
+	if suspectsOnly {
+		suspectClause = `AND p.suspect=1`
+	}
 	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.updated_at,
 	 `+personPhotoCount+`,
-	 `+personCoverExpr+`
+	 `+personCoverExpr+`, p.suspect
 	 FROM people p
 	 WHERE p.deleted_at IS NULL AND p.merged_into=''
 	   -- A person that was claimed but never got a photo is a leftover from an
@@ -81,6 +94,7 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	   -- integration listing, where the worker can still claim them back.
 	   AND (p.label<>'' OR EXISTS(SELECT 1 FROM photo_people pp2 WHERE pp2.person_id=p.id
 	     OR pp2.person_id IN (SELECT id FROM people m WHERE m.merged_into=p.id)))
+	   `+suspectClause+`
 	 ORDER BY (p.label=''), p.label, p.created_at`)
 	if err != nil {
 		a.internal(w, err)
@@ -92,7 +106,7 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item Person
 		var coverRef string
-		if err := rows.Scan(&item.ID, &item.Label, &item.UpdatedAt, &item.PhotoCount, &coverRef); err != nil {
+		if err := rows.Scan(&item.ID, &item.Label, &item.UpdatedAt, &item.PhotoCount, &coverRef, &item.Suspect); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -203,8 +217,11 @@ func (a *API) renamePerson(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if input.Label != nil {
+		// Naming someone is a person saying "this one is real", which also settles
+		// the bystander question: leaving the flag on would keep the person they just
+		// named in the discard pile.
 		result, err := a.db.ExecContext(r.Context(),
-			`UPDATE people SET label=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+			`UPDATE people SET label=?,suspect=0,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
 			label, now(), personID)
 		if err != nil {
 			a.internal(w, err)
@@ -214,6 +231,25 @@ func (a *API) renamePerson(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
 			return
 		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// keepPerson rescues a cluster the worker flagged as a bystander. Only the flag
+// changes: the row, the links and the centroid stay exactly where they are, so
+// the same face is still matched to this person next time.
+func (a *API) keepPerson(w http.ResponseWriter, r *http.Request) {
+	personID := chi.URLParam(r, "personID")
+	result, err := a.db.ExecContext(r.Context(),
+		`UPDATE people SET suspect=0,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+		now(), personID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if rowsAffected(result) == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 }
