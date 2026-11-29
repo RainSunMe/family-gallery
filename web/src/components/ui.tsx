@@ -14,6 +14,10 @@ export function Dialog({ title, description, children, onClose, wide = false }: 
   const ref = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ startY: number; startTime: number } | null>(null);
+  // A pointer capture keeps sending events to the grip, so a drag that ends where
+  // it started still delivers a click. Without this the sheet closed itself after
+  // being nudged, instead of springing back.
+  const dragged = useRef(false);
   const closeRef = useRef(onClose);
   const closeLabels = useRef([translate(currentLocale(), 'common.cancel'), translate(currentLocale(), 'common.close')]);
   closeLabels.current = [translate(currentLocale(), 'common.cancel'), translate(currentLocale(), 'common.close')];
@@ -21,7 +25,10 @@ export function Dialog({ title, description, children, onClose, wide = false }: 
   const requestClose = () => {
     const dialog = ref.current;
     if (!dialog || window.matchMedia('(min-width: 701px)').matches || dialog.classList.contains('is-closing')) { closeRef.current(); return; }
-    if (panelRef.current) panelRef.current.style.transform = '';
+    // The transform lives on the dialog, so it has to be cleared here too: the
+    // closing animation is also a translate, and a leftover inline offset would
+    // start it from the wrong place.
+    if (ref.current) ref.current.style.transform = '';
     dialog.classList.add('is-closing');
     window.setTimeout(() => closeRef.current(), 220);
   };
@@ -29,21 +36,27 @@ export function Dialog({ title, description, children, onClose, wide = false }: 
     if (!window.matchMedia('(max-width: 700px)').matches) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
+    dragged.current = false;
     drag.current = { startY: event.clientY, startTime: performance.now() };
   };
   const dragMove = (event: React.PointerEvent<HTMLElement>) => {
-    if (!drag.current || !panelRef.current) return;
-    panelRef.current.style.transition = 'none';
-    panelRef.current.style.transform = `translateY(${Math.max(0, event.clientY - drag.current.startY)}px)`;
+    // The white surface is the dialog itself, not the panel inside it: moving only
+    // the panel slid the contents down while the sheet stayed put, which reads as
+    // the sheet coming apart rather than being dragged.
+    if (!drag.current || !ref.current) return;
+    const distance = Math.max(0, event.clientY - drag.current.startY);
+    if (distance > 4) dragged.current = true;
+    ref.current.style.transition = 'none';
+    ref.current.style.transform = `translateY(${distance}px)`;
   };
   const dragEnd = (event: React.PointerEvent<HTMLElement>) => {
-    if (!drag.current || !panelRef.current) return;
+    if (!drag.current || !ref.current) return;
     const distance = event.clientY - drag.current.startY;
     const velocity = distance / Math.max(1, performance.now() - drag.current.startTime);
     drag.current = null;
-    panelRef.current.style.transition = '';
+    ref.current.style.transition = '';
     if (event.type !== 'pointercancel' && (distance > 110 || (distance > 30 && velocity > 1.1))) requestClose();
-    else panelRef.current.style.transform = '';
+    else ref.current.style.transform = '';
   };
   const animatedClick = (event: MouseEvent<HTMLDivElement>) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
@@ -73,7 +86,8 @@ export function Dialog({ title, description, children, onClose, wide = false }: 
     <div ref={panelRef} className="dialog-panel" onClickCapture={animatedClick}>
       <div className="dialog-grip lg:hidden" role="button" tabIndex={0} aria-label={translate(currentLocale(), 'common.dragToClose')}
         onPointerDown={dragDown} onPointerMove={dragMove} onPointerUp={dragEnd} onPointerCancel={dragEnd}
-        onClick={requestClose} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); requestClose(); } }}>
+        onClick={() => { if (!dragged.current) requestClose(); dragged.current = false; }}
+        onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); requestClose(); } }}>
         <span className="dialog-handle" aria-hidden="true" />
       </div>
       <div className="flex items-start justify-between gap-5 mb-6">
