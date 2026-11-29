@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/binary"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -91,6 +92,234 @@ func TestPortraitURLTracksTheCover(t *testing.T) {
 	}
 	if other := portraitURL("pe1", "ph2", "0.1,0.1,0.2,0.2"); other == first {
 		t.Fatalf("a different cover must produce a different url")
+	}
+}
+
+// jpegWithOrientation builds the smallest JPEG head that carries an EXIF
+// orientation tag, so the parser can be tested without a real photograph.
+func jpegWithOrientation(orientation int, littleEndian bool) []byte {
+	tiff := make([]byte, 0, 26)
+	var order binary.AppendByteOrder = binary.BigEndian
+	header := []byte{'M', 'M'}
+	if littleEndian {
+		order = binary.LittleEndian
+		header = []byte{'I', 'I'}
+	}
+	tiff = append(tiff, header...)
+	tiff = order.AppendUint16(tiff, 0x002A)
+	tiff = order.AppendUint32(tiff, 8)      // IFD0 immediately follows the header
+	tiff = order.AppendUint16(tiff, 1)      // one entry
+	tiff = order.AppendUint16(tiff, 0x0112) // Orientation
+	tiff = order.AppendUint16(tiff, 3)      // SHORT
+	tiff = order.AppendUint32(tiff, 1)      // one value
+	tiff = order.AppendUint16(tiff, uint16(orientation))
+	tiff = append(tiff, 0, 0)          // padding of the 4-byte value field
+	tiff = order.AppendUint32(tiff, 0) // no next directory
+
+	payload := append([]byte("Exif\x00\x00"), tiff...)
+	segmentLength := len(payload) + 2
+	out := []byte{0xFF, 0xD8, 0xFF, 0xE1, byte(segmentLength >> 8), byte(segmentLength)}
+	out = append(out, payload...)
+	// A start-of-scan marker, so the parser has to stop looking rather than run
+	// into entropy-coded data.
+	return append(out, 0xFF, 0xDA, 0x00, 0x02)
+}
+
+func TestExifOrientation(t *testing.T) {
+	for _, littleEndian := range []bool{true, false} {
+		for want := 1; want <= 8; want++ {
+			if got := exifOrientation(jpegWithOrientation(want, littleEndian)); got != want {
+				t.Fatalf("orientation %d (littleEndian=%v) read as %d", want, littleEndian, got)
+			}
+		}
+	}
+	// No metadata, a truncated block, or a bogus value all mean "already upright".
+	for name, data := range map[string][]byte{
+		"png":          {0x89, 'P', 'N', 'G'},
+		"jpeg-no-exif": {0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02},
+		"truncated":    jpegWithOrientation(6, true)[:16],
+		"out-of-range": jpegWithOrientation(9, true),
+		"empty":        {},
+	} {
+		if got := exifOrientation(data); got != 1 {
+			t.Fatalf("%s should read as upright, got %d", name, got)
+		}
+	}
+}
+
+// The reference transforms below are deliberately written differently from the
+// ones in orientImage: a test that reuses the implementation's formula only
+// proves the code agrees with itself.
+func rotate180(src image.Image) image.Image {
+	b := src.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			out.Set(x, y, src.At(b.Max.X-1-x, b.Max.Y-1-y))
+		}
+	}
+	return out
+}
+
+func flip(src image.Image, horizontal bool) image.Image {
+	b := src.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			sx, sy := b.Min.X+x, b.Min.Y+y
+			if horizontal {
+				sx = b.Max.X - 1 - x
+			} else {
+				sy = b.Max.Y - 1 - y
+			}
+			out.Set(x, y, src.At(sx, sy))
+		}
+	}
+	return out
+}
+
+// rotateQuarter turns the picture by a quarter and writes the axes in the order
+// the result needs, which is what a camera stores for orientations 6 and 8.
+func rotateQuarter(src image.Image, clockwise bool) image.Image {
+	b := src.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, b.Dy(), b.Dx()))
+	for y := 0; y < b.Dx(); y++ {
+		for x := 0; x < b.Dy(); x++ {
+			if clockwise {
+				out.Set(x, y, src.At(b.Min.X+y, b.Max.Y-1-x))
+			} else {
+				out.Set(x, y, src.At(b.Max.X-1-y, b.Min.Y+x))
+			}
+		}
+	}
+	return out
+}
+
+func swapAxes(src image.Image) image.Image {
+	b := src.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, b.Dy(), b.Dx()))
+	for y := 0; y < b.Dx(); y++ {
+		for x := 0; x < b.Dy(); x++ {
+			out.Set(x, y, src.At(b.Min.X+y, b.Min.Y+x))
+		}
+	}
+	return out
+}
+
+func antiSwapAxes(src image.Image) image.Image {
+	b := src.Bounds()
+	out := image.NewRGBA(image.Rect(0, 0, b.Dy(), b.Dx()))
+	for y := 0; y < b.Dx(); y++ {
+		for x := 0; x < b.Dy(); x++ {
+			out.Set(x, y, src.At(b.Max.X-1-y, b.Max.Y-1-x))
+		}
+	}
+	return out
+}
+
+func TestOrientImageMatchesItsTag(t *testing.T) {
+	upright := image.NewRGBA(image.Rect(0, 0, 4, 3))
+	for y := 0; y < 3; y++ {
+		for x := 0; x < 4; x++ {
+			upright.Set(x, y, color.RGBA{R: uint8(10 + x*40), G: uint8(20 + y*60), B: 100, A: 255})
+		}
+	}
+	// What a camera actually stores: the pixels are already turned, and the tag
+	// names the turn needed to get back to upright.
+	stored := map[int]image.Image{
+		1: upright,
+		2: flip(upright, true),
+		3: rotate180(upright),
+		4: flip(upright, false),
+		5: swapAxes(upright),
+		6: rotateQuarter(upright, false),
+		7: antiSwapAxes(upright),
+		8: rotateQuarter(upright, true),
+	}
+	for orientation := 1; orientation <= 8; orientation++ {
+		got := orientImage(stored[orientation], orientation)
+		if got.Bounds().Dx() != upright.Bounds().Dx() || got.Bounds().Dy() != upright.Bounds().Dy() {
+			t.Fatalf("orientation %d produced %v, want %v", orientation, got.Bounds(), upright.Bounds())
+		}
+		for y := 0; y < 3; y++ {
+			for x := 0; x < 4; x++ {
+				want := upright.At(x, y)
+				if got.At(x, y) != want {
+					t.Fatalf("orientation %d: pixel (%d,%d) is %v, want %v", orientation, x, y, got.At(x, y), want)
+				}
+			}
+		}
+	}
+	if got := orientImage(upright, 1); got != image.Image(upright) {
+		t.Fatalf("orientation 1 should not copy the image")
+	}
+}
+
+// The production symptom: the face box is in the upright coordinate system but
+// the original is stored turned, so the portrait cropped someone else's shoulder
+// and then showed it upside down.
+func TestPortraitFindsTheFaceOnARotatedOriginal(t *testing.T) {
+	const box = "0.60,0.55,0.20,0.20"
+	upright := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	// A grey field with one unmistakable red patch where the face is.
+	for y := 0; y < 600; y++ {
+		for x := 0; x < 800; x++ {
+			upright.Set(x, y, color.RGBA{R: 120, G: 130, B: 140, A: 255})
+		}
+	}
+	for y := int(0.55 * 600); y < int(0.75*600); y++ {
+		for x := int(0.60 * 800); x < int(0.80*800); x++ {
+			upright.Set(x, y, color.RGBA{R: 240, G: 20, B: 20, A: 255})
+		}
+	}
+
+	// Fraction of the middle of the portrait that is the red patch.
+	redness := func(img image.Image) float64 {
+		inner := image.Rect(120, 120, portraitSize-120, portraitSize-120)
+		hits, total := 0, 0
+		for y := inner.Min.Y; y < inner.Max.Y; y += 4 {
+			for x := inner.Min.X; x < inner.Max.X; x += 4 {
+				r, g, b, _ := img.At(x, y).RGBA()
+				total++
+				if r>>8 > 180 && g>>8 < 90 && b>>8 < 90 {
+					hits++
+				}
+			}
+		}
+		return float64(hits) / float64(total)
+	}
+
+	stored := map[int]image.Image{
+		3: rotate180(upright),
+		6: rotateQuarter(upright, false),
+		8: rotateQuarter(upright, true),
+	}
+	for orientation, turned := range stored {
+		data, err := encodePortrait(orientImage(turned, orientation), parseFaceBox(box))
+		if err != nil {
+			t.Fatalf("orientation %d: %v", orientation, err)
+		}
+		portrait, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("orientation %d decode: %v", orientation, err)
+		}
+		if got := redness(portrait); got < 0.9 {
+			t.Fatalf("orientation %d: only %.0f%% of the portrait is the face", orientation, got*100)
+		}
+
+		// And the assertion above has to be able to fail: cropping the turned
+		// pixels with the same box, which is what the bug did, misses the patch.
+		broken, err := encodePortrait(turned, parseFaceBox(box))
+		if err != nil {
+			t.Fatalf("orientation %d control: %v", orientation, err)
+		}
+		brokenPortrait, err := jpeg.Decode(bytes.NewReader(broken))
+		if err != nil {
+			t.Fatalf("orientation %d control decode: %v", orientation, err)
+		}
+		if got := redness(brokenPortrait); got > 0.1 {
+			t.Fatalf("orientation %d: the control crop should miss the face, got %.0f%%", orientation, got*100)
+		}
 	}
 }
 

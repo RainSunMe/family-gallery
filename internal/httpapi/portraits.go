@@ -19,9 +19,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"image"
 	"image/jpeg"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,7 +52,7 @@ const portraitSize = 480
 // after it had been fixed. It is part of the URL and of the cache name, so a
 // bump invalidates everything while a cover change still invalidates one person.
 // It is a variable only so the test can prove the invalidation works.
-var portraitRenderVersion = "2"
+var portraitRenderVersion = "3"
 
 // portraitPadding is how much of the face box's longest side is added around it.
 // A face box alone is a tight passport crop; a little shoulders and hair makes
@@ -218,8 +220,159 @@ func (a *API) decodeObject(ctx context.Context, key string) (image.Image, error)
 		return nil, err
 	}
 	defer body.Close()
-	img, _, err := image.Decode(body)
-	return img, err
+	// Go's image.Decode returns the pixels exactly as stored and ignores the EXIF
+	// orientation tag, which is how phone cameras almost always write a file: the
+	// sensor data lies sideways or upside down and a tag says how to turn it. The
+	// preview the worker measured was written by the browser, which does apply the
+	// tag, so the face box is in upright coordinates. Decoding the original without
+	// applying the same rotation therefore crops the wrong region and, even when it
+	// happens to land on a face, shows it upside down.
+	//
+	// Only the head of the object is buffered: the metadata segment sits in the
+	// first few kilobytes, and a photograph can be hundreds of megabytes.
+	head := make([]byte, exifHeadLimit)
+	read, _ := io.ReadFull(body, head)
+	head = head[:read]
+	img, _, err := image.Decode(io.MultiReader(bytes.NewReader(head), body))
+	if err != nil {
+		return nil, err
+	}
+	orientation := exifOrientation(head)
+	if orientation != 1 {
+		a.log.Info("portrait: rotating the stored image to match its EXIF tag", "key", key, "orientation", orientation)
+	}
+	return orientImage(img, orientation), nil
+}
+
+// exifHeadLimit is how much of an object is read to find the orientation tag.
+// A thumbnail inside the metadata block can be tens of kilobytes, so this is
+// generous while still being far below the size of a photograph.
+const exifHeadLimit = 128 << 10
+
+// exifOrientation returns the EXIF orientation of a JPEG (1..8), or 1 when the
+// file carries no usable tag. Container formats other than JPEG have no EXIF
+// block here and are already upright in practice.
+func exifOrientation(data []byte) int {
+	if len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
+		return 1
+	}
+	for offset := 2; offset+4 <= len(data); {
+		if data[offset] != 0xFF {
+			return 1
+		}
+		marker := data[offset+1]
+		// Fill bytes and standalone markers carry no length field.
+		if marker == 0xFF {
+			offset++
+			continue
+		}
+		if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8) {
+			offset += 2
+			continue
+		}
+		// Nothing after the start of the scan is metadata.
+		if marker == 0xDA || marker == 0xD9 {
+			return 1
+		}
+		length := int(data[offset+2])<<8 | int(data[offset+3])
+		if length < 2 {
+			return 1
+		}
+		end := offset + 2 + length
+		if end > len(data) {
+			return 1
+		}
+		payload := data[offset+4 : end]
+		// Several APP1 segments are allowed (XMP is one too), so the signature is
+		// checked rather than assuming the first one is EXIF.
+		if marker == 0xE1 && len(payload) >= 6 && string(payload[:4]) == "Exif" && payload[4] == 0 {
+			return orientationFromTIFF(payload[6:])
+		}
+		offset = end
+	}
+	return 1
+}
+
+func orientationFromTIFF(tiff []byte) int {
+	if len(tiff) < 8 {
+		return 1
+	}
+	var order binary.ByteOrder
+	switch string(tiff[:2]) {
+	case "II":
+		order = binary.LittleEndian
+	case "MM":
+		order = binary.BigEndian
+	default:
+		return 1
+	}
+	if order.Uint16(tiff[2:4]) != 0x002A {
+		return 1
+	}
+	directory := int(order.Uint32(tiff[4:8]))
+	if directory < 8 || directory+2 > len(tiff) {
+		return 1
+	}
+	entries := int(order.Uint16(tiff[directory : directory+2]))
+	for index := 0; index < entries; index++ {
+		entry := directory + 2 + index*12
+		if entry+12 > len(tiff) {
+			return 1
+		}
+		if order.Uint16(tiff[entry:entry+2]) != 0x0112 {
+			continue
+		}
+		// A single SHORT value is stored in the first two bytes of the value field.
+		value := int(order.Uint16(tiff[entry+8 : entry+10]))
+		if value < 1 || value > 8 {
+			return 1
+		}
+		return value
+	}
+	return 1
+}
+
+// orientImage applies an EXIF orientation so that the pixels are upright. All
+// eight values are axis-preserving, so each is a permutation of the two axes plus
+// optional mirroring. The copy is skipped for the common value 1.
+func orientImage(img image.Image, orientation int) image.Image {
+	if orientation < 2 || orientation > 8 {
+		return img
+	}
+	bounds := img.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width == 0 || height == 0 {
+		return img
+	}
+	// Values 5..8 exchange the axes, so the result is taller than it is wide.
+	target := image.Rect(0, 0, width, height)
+	if orientation >= 5 {
+		target = image.Rect(0, 0, height, width)
+	}
+	out := image.NewRGBA(target)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			var toX, toY int
+			switch orientation {
+			case 2:
+				toX, toY = width-1-x, y
+			case 3:
+				toX, toY = width-1-x, height-1-y
+			case 4:
+				toX, toY = x, height-1-y
+			case 5:
+				toX, toY = y, x
+			case 6:
+				toX, toY = height-1-y, x
+			case 7:
+				toX, toY = height-1-y, width-1-x
+			case 8:
+				toX, toY = y, width-1-x
+			}
+			out.Set(toX, toY, img.At(bounds.Min.X+x, bounds.Min.Y+y))
+		}
+	}
+	return out
 }
 
 // portraitCrop returns a square around the face. The box is given as fractions
