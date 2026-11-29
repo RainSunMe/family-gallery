@@ -57,7 +57,7 @@ button,a,input,select,textarea{outline-offset:3px}
    the same 54px pill. A word under each glyph would double its height. It
    floats, so a long grid does not need a spacer at the end, and on desktop it is
    centred on the content column (the 232px sidebar offsets it). */
-.photo-actions{position:fixed;left:calc(50% + 116px);bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:2px;padding:6px;border-radius:18px;max-width:calc(100vw - 28px);border:1px solid #ffffffb0;background:color-mix(in srgb,var(--color-surface) 74%,transparent);backdrop-filter:blur(28px) saturate(180%);box-shadow:0 12px 32px -8px #10182838,0 2px 8px -2px #1018281a;animation:context-in .16s ease}
+.photo-actions{position:fixed;left:calc(50% + 116px);bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:40;display:flex;align-items:center;gap:2px;padding:6px;border-radius:18px;max-width:calc(100vw - 28px);border:1px solid #ffffffb0;background:color-mix(in srgb,var(--color-surface) 74%,transparent);backdrop-filter:blur(28px) saturate(180%);box-shadow:0 12px 32px -8px #10182838,0 2px 8px -2px #1018281a;animation:bar-pop .18s cubic-bezier(.22,.78,.2,1)}
 .photo-actions button{display:grid;place-items:center;width:48px;height:48px;padding:0;border-radius:12px;color:var(--color-ink);transition:background .16s,color .16s}
 .photo-actions button:hover:not(:disabled){background:color-mix(in srgb,var(--color-ink) 7%,transparent)}
 .photo-actions button:disabled{opacity:.4;cursor:default}
@@ -72,10 +72,23 @@ button,a,input,select,textarea{outline-offset:3px}
    mirrors .mobile-dock (54px tall, 999px radius, 12px above the safe area) so
    the swap is invisible apart from the icons changing. */
 @media(max-width:1023px){
- .photo-actions{left:50%;bottom:calc(12px + env(safe-area-inset-bottom));height:54px;padding:5px 7px;border-radius:999px;z-index:31}
+ .photo-actions{left:50%;bottom:calc(12px + env(safe-area-inset-bottom));height:54px;padding:5px 7px;border-radius:999px;z-index:31;animation:bar-rise .3s cubic-bezier(.22,.78,.2,1)}
  .photo-actions button{width:44px;height:44px;border-radius:999px}
- html[data-photo-actions] .mobile-dock{display:none}
+ /* The dock does not blink out — it slides down past the safe area while the
+    bar rises into its place, so the two pills trade positions. It has to keep
+    its box for the transition to have something to animate, hence
+    `visibility` (which flipping `display` would not allow) with its own delay:
+    the transition still runs, but the links stop being focusable. When the
+    attribute goes away the base rule's timing takes over and the dock comes
+    back instantly-visible while it slides. */
+ html[data-photo-actions] .mobile-dock{transform:translate(-50%,calc(100% + 24px));opacity:0;pointer-events:none;visibility:hidden;transition:transform .26s cubic-bezier(.22,.78,.2,1),opacity .18s ease,visibility 0s linear .26s}
 }
+@keyframes bar-rise{from{opacity:0;transform:translate(-50%,calc(100% + 24px))}to{opacity:1;transform:translate(-50%,0)}}
+/* The entrance keyframes have to repeat translateX(-50%). The shared
+   `context-in` animation ends on `transform:none`, which dropped the centring
+   for its whole duration and made the bar appear half a width to the right
+   before snapping back. */
+@keyframes bar-pop{from{opacity:0;transform:translateX(-50%) translateY(6px) scale(.98)}to{opacity:1;transform:translateX(-50%)}}
 /* Inside the viewer the bar sits on the bottom edge on a phone, where the
    filmstrip steps aside; on desktop the filmstrip stays and the bar floats just
    above it. */
