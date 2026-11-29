@@ -18,6 +18,10 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   const t = useT();
   const [context, setContext] = useState<{ x: number; y: number; index: number } | null>(null);
   const longPress = useRef<{ timer?: ReturnType<typeof setTimeout>; x: number; y: number; fired: boolean }>({ x: 0, y: 0, fired: false });
+  // Which input opened the current gesture. A touch long-press means "start
+  // selecting" and nothing else, so it must not fall through to the context
+  // menu that follows the pointerdown on mobile browsers.
+  const input = useRef<'mouse' | 'touch'>('mouse');
   const contextPhoto = context ? photos[context.index] : null;
 
   useEffect(() => {
@@ -53,8 +57,9 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
       </h2>
       <div className="photo-grid">{items.map(({ photo, index }) => <button key={photo.id} className={`photo-tile ${selected.has(photo.id) ? 'selected' : ''}`}
       onClick={() => { if (longPress.current.fired) { longPress.current.fired = false; return; } if (selecting) onSelect(photo.id); else onOpen(index); }}
-      onContextMenu={event => { event.preventDefault(); openContext(event.clientX, event.clientY, index); }}
+      onContextMenu={event => { event.preventDefault(); if (input.current !== 'mouse') return; openContext(event.clientX, event.clientY, index); }}
       onPointerDown={event => {
+        input.current = event.pointerType === 'mouse' ? 'mouse' : 'touch';
         if (event.pointerType === 'mouse') return;
         longPress.current.fired = false;
         longPress.current.x = event.clientX; longPress.current.y = event.clientY;
@@ -67,6 +72,10 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
       aria-pressed={selecting ? selected.has(photo.id) : undefined}>
       {urls[photo.id] ? <img src={urls[photo.id]} alt={photo.name} loading="lazy" draggable={false} /> : <span className="photo-fallback"><ImageOff className="icon" /></span>}
       {photo.mime.startsWith('video/') && <span className="photo-video-badge" aria-hidden="true"><Play className="icon" fill="currentColor" /></span>}
+      {/* Transparent hit layer over the thumbnail. It is not an <img>, so the
+          browser (and WeChat's in-app browser) has no image to long-press: the
+          gesture stays in the app and only our own select mode fires. */}
+      <span className="photo-shield" aria-hidden="true" />
       <span className="photo-select-mask" aria-hidden="true" />
       <span className="photo-check"><Check /></span>
     </button>)}</div>

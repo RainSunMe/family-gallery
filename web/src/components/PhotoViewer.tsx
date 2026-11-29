@@ -327,6 +327,11 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', on
       <button className="icon-btn viewer-control" onClick={onClose} aria-label={t('viewer.close')} autoFocus><X className="icon" /></button>
       <div className="min-w-0 flex-1"><span className="block truncate text-xs text-white/85">{photo.name}</span><span className="block text-[10px] text-white/55 mt-0.5">{index + 1} / {photos.length}</span></div>
       {scale > 1 && <button className="viewer-zoom" onClick={resetTransform} aria-label={t('viewer.resetZoom')}>{scale.toFixed(1)}×</button>}
+      {/* Desktop drops the floating action pill (see .photo-actions.is-overlay),
+          so the two things it offered besides download move into the header.
+          Deleting is destructive but not red here: the header is a quiet row of
+          controls and a red glyph would draw the eye away from the photo. */}
+      {onTrash && <button className="icon-btn viewer-control viewer-trash" aria-label={t('photos.trash')} title={t('photos.trash')} onClick={() => onTrash(photo)}><Trash2 className="icon" /></button>}
       <button className="icon-btn viewer-control" aria-label={t('viewer.download')} onClick={() => { void downloadOriginal(); }}><Download className="icon" /></button>
       <button className="icon-btn viewer-control" data-viewer-control="info" aria-label={t('viewer.info')} aria-expanded={showInfo} onClick={openInfo}><Info className="icon" /></button>
     </header>
@@ -343,7 +348,6 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', on
       </div>
       {index > 0 && <button className="viewer-arrow previous" onPointerDown={event => event.stopPropagation()} onClick={() => navigate(index - 1)} aria-label={t('viewer.previous')}><ChevronLeft /></button>}
       {index < photos.length - 1 && <button className="viewer-arrow next" onPointerDown={event => event.stopPropagation()} onClick={() => navigate(index + 1)} aria-label={t('viewer.next')}><ChevronRight /></button>}
-      <div className="viewer-hint" aria-hidden="true">{isVideo ? t('viewer.hintVideo') : scale > 1 ? t('viewer.hintZoom') : t('viewer.hintSwipe')}</div>
     </div>
     {showInfo && <div className={`viewer-info-layer ${closingInfo ? 'is-closing' : ''}`} onClick={closeInfo}>
       <aside className={`viewer-info ${sheetDragging ? 'is-dragging' : ''}`} role="dialog" aria-modal="true" aria-label={t('viewer.infoDialog')} onClick={event => event.stopPropagation()} style={{ transform: sheetDrag ? `translateY(${sheetDrag}px)` : undefined }}>
