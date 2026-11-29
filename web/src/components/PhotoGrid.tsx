@@ -6,9 +6,12 @@ import { useT } from '../lib/i18n';
 
 export { PhotoViewer } from './PhotoViewer';
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onStartSelection, onOpen, onSetCover, onTrash }: {
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, onTrash }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
-  onSelect: (id: string) => void; onStartSelection: (id: string) => void; onOpen: (index: number) => void;
+  onSelect: (id: string) => void;
+  /** Select or clear a whole day at once. */
+  onSelectMany?: (ids: string[], select: boolean) => void;
+  onStartSelection: (id: string) => void; onOpen: (index: number) => void;
   onSetCover?: (photo: Photo) => void | Promise<void>;
   onTrash?: (photo: Photo) => void;
 }) {
@@ -36,9 +39,19 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onStart
   };
   const groups = new Map<string, { photo: Photo; index: number }[]>();
   photos.forEach((photo, index) => { const date = formatDate(photo.taken_at); if (!groups.has(date)) groups.set(date, []); groups.get(date)!.push({ photo, index }); });
-  return <div className={selecting ? 'selecting' : ''}>{[...groups.entries()].map(([date, items]) => <section key={date}>
-    <h2 className="flex items-center gap-2.5 my-5 text-sm font-medium">{date}<small className="text-[11px] text-muted font-normal">{t('grid.moments', { count: items.length })}</small></h2>
-    <div className="photo-grid">{items.map(({ photo, index }) => <button key={photo.id} className={`photo-tile ${selected.has(photo.id) ? 'selected' : ''}`}
+  return <div className={selecting ? 'selecting' : ''}>{[...groups.entries()].map(([date, items]) => {
+    // A day header doubles as a bulk toggle while selecting. It only appears in
+    // selection mode: outside it there is nothing for it to act on, and the row
+    // has to stay quiet enough to read as a date.
+    const ids = items.map(item => item.photo.id);
+    const allSelected = ids.every(id => selected.has(id));
+    return <section key={date}>
+      <h2 className="flex items-center gap-2.5 my-5 text-sm font-medium">{date}<small className="text-[11px] text-muted font-normal">{t('grid.moments', { count: items.length })}</small>
+        {selecting && onSelectMany && <button type="button" className={`grid-day-select ${allSelected ? 'is-on' : ''}`} onClick={() => onSelectMany(ids, !allSelected)} aria-pressed={allSelected} aria-label={allSelected ? t('grid.deselectDay') : t('grid.selectDay')}>
+          <CheckSquare2 className="w-3.5 h-3.5" />{allSelected ? t('grid.deselectDay') : t('grid.selectDay')}
+        </button>}
+      </h2>
+      <div className="photo-grid">{items.map(({ photo, index }) => <button key={photo.id} className={`photo-tile ${selected.has(photo.id) ? 'selected' : ''}`}
       onClick={() => { if (longPress.current.fired) { longPress.current.fired = false; return; } if (selecting) onSelect(photo.id); else onOpen(index); }}
       onContextMenu={event => { event.preventDefault(); openContext(event.clientX, event.clientY, index); }}
       onPointerDown={event => {
@@ -57,7 +70,7 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onStart
       <span className="photo-select-mask" aria-hidden="true" />
       <span className="photo-check"><Check /></span>
     </button>)}</div>
-  </section>)}
+  </section>; })}
   {context && contextPhoto && <div className="photo-context" role="menu" style={{ left: context.x, top: context.y }} onPointerDown={event => event.stopPropagation()}>
     <button role="menuitem" autoFocus onClick={() => { onStartSelection(contextPhoto.id); setContext(null); }}><CheckSquare2 className="icon" />{t('grid.multiSelect')}</button>
     <button role="menuitem" onClick={() => { onOpen(context.index); setContext(null); }}><ImageIcon className="icon" />{t('grid.viewPhoto')}</button>

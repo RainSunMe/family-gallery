@@ -193,6 +193,11 @@ select.field option{background:var(--color-surface);color:var(--color-ink);paddi
 .empty p{font-size:12px;line-height:1.9}
 .skeleton{background:linear-gradient(100deg,var(--color-soft) 35%,color-mix(in srgb,var(--color-surface) 70%,var(--color-soft)) 50%,var(--color-soft) 65%);background-size:300% 100%;animation:skeleton 1.3s ease infinite}
 .photo-grid{display:grid;place-items:stretch;grid-template-columns:repeat(5,minmax(0,1fr));grid-auto-rows:1fr;gap:6px}
+/* Bulk toggle that rides on a day header. Quiet until it matters: muted text at
+   caption size, with the accent only once the whole day is in the selection. */
+.grid-day-select{display:inline-flex;align-items:center;gap:5px;margin-left:auto;padding:4px 8px;border-radius:7px;border:1px solid var(--color-line);background:var(--color-surface);font-size:11px;font-weight:400;color:var(--color-secondary);transition:background .16s,border-color .16s,color .16s}
+.grid-day-select:hover{border-color:var(--color-muted);color:var(--color-ink)}
+.grid-day-select.is-on{background:var(--color-accent-soft);border-color:transparent;color:var(--color-accent);font-weight:500}
 .photo-tile{position:relative;display:block;aspect-ratio:1/1;width:100%;height:auto;border-radius:5px;overflow:hidden;background:var(--color-soft);padding:0;border:0;min-width:0}
 .photo-tile>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;transition:filter .2s}
 .photo-tile>span.photo-fallback{position:absolute;inset:0;display:grid;place-items:center;background:var(--color-soft);color:var(--color-muted)}
