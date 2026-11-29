@@ -7,7 +7,7 @@ import { LoaderCircle, Plus, Search } from 'lucide-react';
 import { Shell } from './components/Shell';
 import { Dialog, ConfirmDialog, Toast } from './components/ui';
 import { HeaderTitleProvider } from './components/HeaderTitleContext';
-import { LoginPage, SettingsDialog } from './components/AuthSettings';
+import { LoginPage } from './components/AuthSettings';
 import { ShareDialog } from './components/SharingPages';
 import { UploadSourceDialog } from './components/UploadSourceDialog';
 import { api, createAlbum, deleteAlbum, listAlbums, restorePhotos, trashPhotos } from './lib/api';
@@ -23,7 +23,7 @@ export function FamilyApp() {
   const [role, setRole] = useState<Role | null | 'loading'>('loading');
   const [albums, setAlbums] = useState<Album[]>([]);
   const [newAlbum, setNewAlbum] = useState(false);
-  const [upload, setUpload] = useState(false);  const [settings, setSettings] = useState(false);
+  const [upload, setUpload] = useState(false);
   const [shareAlbum, setShareAlbum] = useState<Album | null>(null);
   const [search, setSearch] = useState(false);
   // Photos waiting for the confirmation step. Moving to the trash is reversible,
@@ -120,17 +120,20 @@ export function FamilyApp() {
       setToast({ message: reason instanceof Error ? reason.message : t('queue.failedGeneric') });
     }
   }, [t]);
+  // Signing out lives here because it owns the role: the settings page only
+  // renders the button. It must stay above the early returns, like every other
+  // hook in this component.
+  const logout = useCallback(async () => { await api('/auth/logout', { method: 'POST', body: '{}' }); setRole(null); }, []);
   if (role === 'loading') return <main className="min-h-dvh grid place-items-center"><LoaderCircle className="w-7 h-7 animate-spin text-accent" /></main>;
   if (!role) return <LoginPage onLogin={value => { setRole(value); client.clear(); }} />;
   const initialAlbum = path.startsWith('/albums/') ? path.split('/').pop() || albums[0]?.id || '' : albums[0]?.id || '';
-  return <HeaderTitleProvider><Shell role={role} albumCount={albums.length} queueCount={activeQueue} onUpload={() => setUpload(true)} onNewAlbum={() => setNewAlbum(true)} onSettings={() => setSettings(true)}>
-    <FamilyActionsContext.Provider value={{ role, onUpload: () => setUpload(true), onNewAlbum: () => setNewAlbum(true), onShare: setShareAlbum, onTrash: requestTrash, onDeleteAlbum: deleteWholeAlbum, onReattach: reattach, onToast: notify, onSettings: () => setSettings(true) }}>
+  return <HeaderTitleProvider><Shell role={role} albumCount={albums.length} queueCount={activeQueue} onUpload={() => setUpload(true)} onNewAlbum={() => setNewAlbum(true)}>
+    <FamilyActionsContext.Provider value={{ role, onUpload: () => setUpload(true), onNewAlbum: () => setNewAlbum(true), onShare: setShareAlbum, onTrash: requestTrash, onDeleteAlbum: deleteWholeAlbum, onReattach: reattach, onToast: notify, dark, onTheme: () => setDark(value => !value), onLogout: logout }}>
       <Outlet />
     </FamilyActionsContext.Provider>
     {newAlbum && <NewAlbumDialog onClose={() => setNewAlbum(false)} onCreated={async album => { await refreshAlbums(); setNewAlbum(false); navigate({ to: '/albums/$albumID', params: { albumID: album.id } }); }} />}
     {upload && <UploadSourceDialog albums={albums} initialAlbum={initialAlbum} onClose={() => setUpload(false)} onQueued={() => { setUpload(false); navigate({ to: '/uploads' }); }} />}
     {shareAlbum && <ShareDialog album={shareAlbum} onClose={() => setShareAlbum(null)} onCreated={() => client.invalidateQueries({ queryKey: ['albums'] })} />}
-    {settings && <SettingsDialog role={role} dark={dark} onTheme={() => setDark(value => !value)} onClose={() => setSettings(false)} onLogout={async () => { await api('/auth/logout', { method: 'POST', body: '{}' }); setRole(null); setSettings(false); }} />}
     {search && <SearchDialog onClose={() => setSearch(false)} />}
     {pendingTrash && <ConfirmDialog
       title={t('trash.confirmTitle')}
@@ -170,8 +173,10 @@ export type FamilyActions = {
   /** Re-grant access to the source of a batch that survived a reload. */
   onReattach: (sessionId: string) => void;
   onToast: (message: string) => void;
-  /** Opens the settings dialog, which is where invite management lives. */
-  onSettings: () => void;
+  /** Theme and sign-out live in the shell, but the settings page renders them. */
+  dark: boolean;
+  onTheme: () => void;
+  onLogout: () => Promise<void>;
 };
 export const FamilyActionsContext = createContext<FamilyActions | null>(null);
 export const useFamilyActions = () => {

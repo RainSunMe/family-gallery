@@ -33,17 +33,20 @@ const sidebarSections: { label: string; items: { to: string; key: string; icon: 
   },
 ];
 
-// The dock carries one extra destination: the upload queue is where a phone user
-// actually needs to land while photos are still going up.
+// The dock carries the upload queue because a phone user needs to land on it
+// while photos are still going up, and settings because a modal behind a
+// sidebar icon is unreachable on a phone. That makes five, which is the most a
+// dock can hold before the icons stop being tappable.
 const dockNavigation = [
   { to: '/photos', key: 'nav.photos', icon: Image },
   { to: '/albums', key: 'nav.albums', icon: LayoutGrid },
   { to: '/uploads', key: 'queue.title', icon: UploadCloud },
   { to: '/shares', key: 'nav.shares', icon: Link2 },
+  { to: '/settings', key: 'nav.settingsTab', icon: Settings2 },
 ];
 
-export function Shell({ children, role, albumCount, queueCount = 0, onUpload, onNewAlbum, onSettings }: {
-  children: React.ReactNode; role: Role; albumCount: number; queueCount?: number; onUpload: () => void; onNewAlbum: () => void; onSettings: () => void;
+export function Shell({ children, role, albumCount, queueCount = 0, onUpload, onNewAlbum }: {
+  children: React.ReactNode; role: Role; albumCount: number; queueCount?: number; onUpload: () => void; onNewAlbum: () => void;
 }) {
   const pathname = useRouterState({ select: state => state.location.pathname });
   const navigate = useNavigate();
@@ -112,11 +115,11 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
         </nav>
       </Fragment>)}
       <div className="mt-auto pt-6 border-t border-line/70">
-        <button className="w-full flex items-center gap-2.5 p-2 rounded-[10px] text-left hover:bg-soft" onClick={onSettings} aria-label={t('nav.settings')}>
+        <Link to="/settings" className={`w-full flex items-center gap-2.5 p-2 rounded-[10px] text-left hover:bg-soft ${pathname === '/settings' ? 'bg-soft' : ''}`} aria-label={t('nav.settings')}>
           <span className="w-9 h-9 grid place-items-center rounded-full bg-accent-soft text-accent text-[13px]">{t('role.avatar')}</span>
           <span className="flex-1"><strong className="block text-xs font-medium">{role === 'admin' ? t('role.admin') : t('role.member')}</strong><small className="block text-[10px] text-muted mt-1">{t('role.passphrase')}</small></span>
           <Settings2 className="w-4 h-4 text-secondary" />
-        </button>
+        </Link>
       </div>
     </aside>
     <main className="lg:ml-[232px] min-h-dvh pb-28 lg:pb-0">
@@ -249,7 +252,7 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
         .mobile-dock{display:flex;position:fixed;left:50%;right:auto;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);width:auto;max-width:calc(100vw - 32px);height:54px;padding:5px 7px;gap:2px;align-items:center;justify-content:center;border-radius:999px;z-index:30;isolation:isolate;background:rgba(255,255,255,.68);border:1px solid rgba(255,255,255,.6);box-shadow:0 12px 30px -10px rgba(16,24,40,.26),0 2px 8px -2px rgba(16,24,40,.1),inset 0 1px 0 rgba(255,255,255,.75);backdrop-filter:blur(24px) saturate(190%);-webkit-backdrop-filter:blur(24px) saturate(190%);transition:transform .26s cubic-bezier(.22,.78,.2,1),opacity .2s ease}
         .mobile-dock.is-hidden{display:none}
         .dark .mobile-dock{background:rgba(24,25,28,.7);border-color:rgba(255,255,255,.1);box-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 8px -2px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.08)}
-        .mobile-dock a{position:relative;display:grid;place-items:center;flex:0 0 40px;width:40px;height:42px;border-radius:999px;color:#3f4b4d;transition:background .2s,color .2s,transform .2s}
+        .mobile-dock a{position:relative;display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;border-radius:999px;color:#3f4b4d;transition:background .2s,color .2s,transform .2s}
         .dark .mobile-dock a{color:#b4c3c6}
         .mobile-dock a .icon{width:20px;height:20px;stroke-width:1.7}
         .mobile-dock a.active{color:var(--color-ink);background:rgba(17,24,39,.09)}

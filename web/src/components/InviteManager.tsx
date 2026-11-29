@@ -46,7 +46,7 @@ export function InviteManager() {
   }
 
   return <section>
-    <h3 className="text-xs font-medium mt-6 mb-3">{t('settings.invites')}</h3>
+    <h2 className="text-xs font-medium mt-7 mb-3">{t('settings.invites')}</h2>
     <div className="panel p-4">
       <p className="text-[11px] text-muted leading-6 mb-3">{t('settings.invitesHint')}</p>
       <div className="flex items-end gap-2">

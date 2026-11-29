@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { createRootRoute, createRoute, createRouter, redirect, RouterProvider } from '@tanstack/react-router';
+import { createRootRoute, createRoute, createRouter, redirect, RouterProvider, useNavigate } from '@tanstack/react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { LoaderCircle, Search } from 'lucide-react';
 import { FamilyApp, queryClient, useFamilyActions } from './FamilyApp';
@@ -7,6 +7,7 @@ import { AlbumsPage, PhotosPage } from './components/LibraryPages';
 import { SharesPage } from './components/SharingPages';
 import { TrashPage } from './components/TrashPage';
 import { UploadQueuePage } from './components/UploadQueue';
+import { SettingsPage } from './components/SettingsPage';
 import { InvitePage } from './components/InvitePage';
 import { HeaderTitleProvider } from './components/HeaderTitleContext';
 import { Empty } from './components/ui';
@@ -19,7 +20,13 @@ import './viewer.css';
 
 const familyRoute = createRoute({ getParentRoute: () => rootRoute, id: 'family', component: FamilyApp });
 
-function AlbumsRoute() { const actions = useFamilyActions(); return <AlbumsPage onNewAlbum={actions.onNewAlbum} onInvites={actions.role === 'admin' ? actions.onSettings : undefined} />; }
+function AlbumsRoute() {
+  const actions = useFamilyActions();
+  const navigate = useNavigate();
+  // The banner is the one place that advertises invites, so it goes where they
+  // are managed: the settings page, and only for an admin who can create them.
+  return <AlbumsPage onNewAlbum={actions.onNewAlbum} onInvites={actions.role === 'admin' ? () => navigate({ to: '/settings' }) : undefined} />;
+}
 function PhotosRoute() { const actions = useFamilyActions(); return <PhotosPage onUpload={actions.onUpload} canTrash onTrash={actions.onTrash} onToast={actions.onToast} />; }
 function AlbumRoute() {
   const { albumID } = albumDetailRoute.useParams();
@@ -34,6 +41,10 @@ function TrashRoute() { const actions = useFamilyActions(); return <TrashPage ca
 function UploadsRoute() {
   const actions = useFamilyActions();
   return <UploadQueuePage onAdd={actions.onUpload} onReattach={actions.onReattach} onToast={actions.onToast} />;
+}
+function SettingsRoute() {
+  const actions = useFamilyActions();
+  return <SettingsPage role={actions.role} dark={actions.dark} onTheme={actions.onTheme} onLogout={actions.onLogout} />;
 }
 function GuestShareRoute() {
   const t = useT();
@@ -56,6 +67,7 @@ const albumDetailRoute = createRoute({ getParentRoute: () => familyRoute, path: 
 const sharesRoute = createRoute({ getParentRoute: () => familyRoute, path: '/shares', component: SharesRoute });
 const trashRoute = createRoute({ getParentRoute: () => familyRoute, path: '/trash', component: TrashRoute });
 const uploadsRoute = createRoute({ getParentRoute: () => familyRoute, path: '/uploads', component: UploadsRoute });
+const settingsRoute = createRoute({ getParentRoute: () => familyRoute, path: '/settings', component: SettingsRoute });
 // Invite links put their token in the fragment; the route itself stays fixed at
 // /invite so a copied URL never carries the token.
 const inviteRoute = createRoute({ getParentRoute: () => rootRoute, path: '/invite', component: InvitePage });
@@ -68,7 +80,7 @@ const legacyCollectRoute = createRoute({
   beforeLoad: ({ params }) => { throw redirect({ to: '/guest/share/$token', params: { token: params.token }, replace: true }); },
 });
 const routeTree = rootRoute.addChildren([
-  familyRoute.addChildren([albumsRoute, albumsIndexRoute, photosRoute, albumDetailRoute, sharesRoute, trashRoute, uploadsRoute]),
+  familyRoute.addChildren([albumsRoute, albumsIndexRoute, photosRoute, albumDetailRoute, sharesRoute, trashRoute, uploadsRoute, settingsRoute]),
   inviteRoute, guestShareRoute, legacyCollectRoute,
 ]);
 const router = createRouter({ routeTree });
