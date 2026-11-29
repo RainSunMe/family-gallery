@@ -30,9 +30,11 @@ RUN pip install --no-cache-dir "cython<3" "numpy==1.26.4" \
 FROM python:3.11-slim
 
 # libglib2.0-0 is what opencv-python-headless needs; libgomp1 is OpenMP for
-# onnxruntime. Full libGL is not required and would add ~200 MB.
+# onnxruntime. Full libGL is not required and would add ~200 MB. util-linux
+# provides taskset, which is how the CPU budget is enforced when the container
+# runs inside an unprivileged LXC that does not delegate cgroup controllers.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 curl \
+    && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 curl util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
@@ -53,3 +55,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
     CMD curl -fsS http://127.0.0.1:8099/healthz || exit 1
 
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8099", "--workers", "1"]
+

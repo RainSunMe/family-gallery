@@ -17,21 +17,22 @@ services:
     container_name: gallery-worker
     restart: unless-stopped
     env_file: worker.env
-    environment:
-      # Same compose network, same machine: the face call never leaves the host.
-      FACE_PROVIDER_URL: http://face:8099/detect
     volumes:
       - worker_state:/var/lib/gallery-worker
     depends_on:
       face:
         condition: service_healthy
     # This container shares a host with the WireGuard server, the reverse proxy
-    # and twenty other services. The limits below are what keeps an analysis run
-    # from taking any of them down.
-    cpus: "3.0"
-    mem_limit: 1536m
-    memswap_limit: 1536m
-    oom_score_adj: 200
+    # and twenty other services, so it must not be allowed to eat the machine.
+    #
+    # It is throttled *inside* the process rather than by docker because an
+    # unprivileged LXC does not delegate cgroup controllers: cgroup.subtree_control
+    # is empty inside the container, so `mem_limit`/`cpus` fail at runc create
+    # time with "memory.max: no such file or directory" and the container never
+    # starts. GOMAXPROCS plus a small batch is what actually bounds it here.
+    environment:
+      FACE_PROVIDER_URL: http://face:8099/detect
+      GOMAXPROCS: "2"
 
   face:
     image: ghcr.io/rainsunme/family-gallery-face:${FACE_VERSION:-latest}
@@ -42,17 +43,26 @@ services:
       # keep missing faces, and expect roughly 2.5x the time per image.
       FACE_DET_SIZE: "${FACE_DET_SIZE:-640}"
       FACE_DET_THRESH: "0.5"
+      # Pinned to the same budget the image was built for. Onnxruntime spawns
+      # one thread per host core otherwise, which on an 8-core shared box means
+      # it competes with WireGuard and the reverse proxy mid-request.
+      OMP_NUM_THREADS: "3"
+      ORT_NUM_THREADS: "3"
     volumes:
       # Model weights land here on first start and survive restarts. Delete the
       # volume to force a re-download after changing FACE_PACK.
       - face_models:/root/.insightface
     # buffalo_l needs ~1 GB resident with ResNet50 and the decode buffers on top.
-    cpus: "4.0"
-    mem_limit: 3g
-    memswap_limit: 3g
     # The worker is useless without faces but the album is not, so on memory
     # pressure the face service is the one to sacrifice.
     oom_score_adj: 100
+    # taskset, not `cpus`: an unprivileged LXC does not delegate cgroup
+    # controllers, so docker's cpu and memory limits fail at create time with
+    # "memory.max: no such file or directory". sched_setaffinity needs no
+    # cgroup and is therefore the only throttle available here. Four of the
+    # host's eight cores leaves room for WireGuard, Caddy and Jellyfin, which
+    # was already using three.
+    command: ["taskset", "-c", "2-5", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8099", "--workers", "1"]
 
 volumes:
   worker_state:

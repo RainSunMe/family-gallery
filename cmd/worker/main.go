@@ -322,28 +322,63 @@ func (r *runner) cycle(ctx context.Context) error {
 		}
 	}
 
-	bursts := r.bursts()
-	people := r.faces
-	analysis := r.analysisEntries(photos)
-	if len(bursts) == 0 && len(people) == 0 && len(analysis) == 0 {
-		return r.state.save(r.cfg.CacheDir)
+	// Submit whatever is left over, then recompute groups from the complete
+	// picture. Per-batch submission during `analyse` keeps the server's progress
+	// moving and bounds the loss when a cycle is interrupted.
+	if err := r.flush(ctx, photos); err != nil {
+		return err
 	}
-	payload := resultsPayload{Version: r.cfg.AnalyzerVersion, Owner: r.cfg.Owner,
-		Analysis: analysis, Bursts: bursts, People: people}
+	bursts := r.bursts()
+	if len(bursts) > 0 {
+		if err := r.post(ctx, resultsPayload{Version: r.cfg.AnalyzerVersion, Owner: r.cfg.Owner, Bursts: bursts}); err != nil {
+			return err
+		}
+	}
+	if err := r.state.save(r.cfg.CacheDir); err != nil {
+		return fmt.Errorf("save state: %w", err)
+	}
+	return nil
+}
+
+// post sends one payload and clears the cycle scratch only on success, so a
+// failed call is retried on the next round instead of being forgotten.
+func (r *runner) post(ctx context.Context, payload resultsPayload) error {
 	var response struct {
 		Applied map[string]int `json:"applied"`
 	}
 	if err := r.client.do(ctx, http.MethodPost, "/api/v1/integrations/results", payload, &response); err != nil {
 		return fmt.Errorf("post results: %w", err)
 	}
-	r.log.Info("results posted", "analysis", response.Applied["analysis"], "bursts", response.Applied["bursts"], "people", response.Applied["people"])
-	r.faces = nil
-	r.dirty = map[string]bool{}
-	r.faceCounts = map[string]int{}
-	if err := r.state.save(r.cfg.CacheDir); err != nil {
-		return fmt.Errorf("save state: %w", err)
+	r.log.Info("results posted",
+		"analysis", response.Applied["analysis"],
+		"bursts", response.Applied["bursts"],
+		"people", response.Applied["people"])
+	// Only the entries that were just accepted are cleared; a partial batch
+	// leaves the rest queued for the next flush.
+	sent := make(map[string]bool, len(payload.Analysis))
+	for _, item := range payload.Analysis {
+		sent[item.PhotoID] = true
+	}
+	for id := range sent {
+		delete(r.dirty, id)
+		delete(r.faceCounts, id)
+	}
+	if len(payload.People) > 0 {
+		r.faces = nil
 	}
 	return nil
+}
+
+// flush submits the measurements and face attributions collected so far.
+func (r *runner) flush(ctx context.Context, photos []apiPhoto) error {
+	analysis := r.analysisEntries(photos)
+	if len(analysis) == 0 && len(r.faces) == 0 {
+		return nil
+	}
+	return r.post(ctx, resultsPayload{
+		Version: r.cfg.AnalyzerVersion, Owner: r.cfg.Owner,
+		Analysis: analysis, People: r.faces,
+	})
 }
 
 func (r *runner) acquireLease(ctx context.Context) bool {
@@ -483,6 +518,10 @@ func parseTime(raw string) (time.Time, bool) {
 // analyse downloads each pending preview, measures it, and queues the face
 // provider. Downloads are batched so one signed-URL call covers many photos and
 // the URLs are used immediately.
+//
+// Each batch is submitted as soon as it is measured. A 2000-photo first run takes
+// tens of minutes, and holding every result until the end meant two things: no
+// visible progress on the server, and a full loss if the cycle was interrupted.
 func (r *runner) analyse(ctx context.Context, photos []apiPhoto) error {
 	for start := 0; start < len(photos); start += r.cfg.Batch {
 		end := start + r.cfg.Batch
@@ -514,6 +553,14 @@ func (r *runner) analyse(ctx context.Context, photos []apiPhoto) error {
 				r.log.Warn("photo failed", "photo", photo.ID, "error", err)
 				continue
 			}
+		}
+		if err := r.flush(ctx, photos); err != nil {
+			return err
+		}
+		// Persist after each batch too: the local state is what prevents a
+		// restart from re-measuring everything that already succeeded.
+		if err := r.state.save(r.cfg.CacheDir); err != nil {
+			return fmt.Errorf("save state: %w", err)
 		}
 	}
 	return nil
