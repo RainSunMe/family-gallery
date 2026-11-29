@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Info, LoaderCircle, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Images, Info, LoaderCircle, Trash2, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { Photo } from '../lib/api';
 import { signPhoto } from '../lib/api';
 import { isVideoMime } from '../lib/decode';
 import { useI18n, useT } from '../lib/i18n';
+import { PhotoActionBar } from './PhotoActionBar';
+import type { PhotoAction } from './PhotoActionBar';
 
 const urlCache = new Map<string, { created: number; request: Promise<string> }>();
 function signedURL(id: string, variant: 'original' | 'thumb' | 'preview', guestToken: string) {
@@ -41,7 +43,12 @@ type Gesture = {
 };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '' }: { photos: Photo[]; initialIndex: number; onClose: () => void; guestToken?: string }) {
+export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', onSetCover, onTrash }: {
+  photos: Photo[]; initialIndex: number; onClose: () => void; guestToken?: string;
+  /** Operations the surrounding page allows on the photo currently in view. */
+  onSetCover?: (photo: Photo) => void | Promise<void>;
+  onTrash?: (photo: Photo) => void;
+}) {
   const { t, locale } = useI18n();
   const [index, setIndex] = useState(initialIndex);
   const [showInfo, setShowInfo] = useState(false);
@@ -66,6 +73,15 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '' }: 
   const photo = photos[index];
   // Videos are played, not zoomed: the controls own every gesture over them.
   const isVideo = isVideoMime(photo.mime);
+  // The bar follows `index`, so the actions always apply to the photo on screen
+  // rather than to whichever one was open when the viewer mounted.
+  const downloadOriginal = async () => {
+    const result = await signPhoto(photo.id, 'original', guestToken, true);
+    window.location.assign(result.url);
+  };
+  const actions: PhotoAction[] = [{ key: 'download', label: t('photos.download'), icon: Download, onClick: () => { void downloadOriginal(); } }];
+  if (onSetCover) actions.push({ key: 'cover', label: t('grid.setCover'), icon: Images, onClick: () => { void onSetCover(photo); } });
+  if (onTrash) actions.push({ key: 'trash', label: t('photos.trash'), icon: Trash2, onClick: () => onTrash(photo), danger: true });
 
   const closeInfo = useCallback(() => {
     setSheetDrag(0);
@@ -303,7 +319,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '' }: 
     updateTransform(nextScale, boundedOffset(nextScale, nextOffset));
   }
 
-  return createPortal(<div className="photo-viewer" role="dialog" aria-modal="true" aria-label={t('viewer.dialog')}>
+  return createPortal(<div className="photo-viewer has-actions" role="dialog" aria-modal="true" aria-label={t('viewer.dialog')}>
     {/* No key: remounting the backdrop restarted its fade-in and reloaded the
         preview on every step, which read as a flash behind the photo. */}
     <div className="viewer-backdrop"><ViewerBackdrop photo={photo} guestToken={guestToken} /></div>
@@ -311,7 +327,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '' }: 
       <button className="icon-btn viewer-control" onClick={onClose} aria-label={t('viewer.close')} autoFocus><X className="icon" /></button>
       <div className="min-w-0 flex-1"><span className="block truncate text-xs text-white/85">{photo.name}</span><span className="block text-[10px] text-white/55 mt-0.5">{index + 1} / {photos.length}</span></div>
       {scale > 1 && <button className="viewer-zoom" onClick={resetTransform} aria-label={t('viewer.resetZoom')}>{scale.toFixed(1)}×</button>}
-      <button className="icon-btn viewer-control" aria-label={t('viewer.download')} onClick={async () => { const result = await signPhoto(photo.id, 'original', guestToken, true); window.location.assign(result.url); }}><Download className="icon" /></button>
+      <button className="icon-btn viewer-control" aria-label={t('viewer.download')} onClick={() => { void downloadOriginal(); }}><Download className="icon" /></button>
       <button className="icon-btn viewer-control" data-viewer-control="info" aria-label={t('viewer.info')} aria-expanded={showInfo} onClick={openInfo}><Info className="icon" /></button>
     </header>
     <div ref={stageRef} className={`viewer-stage ${dragging ? 'is-dragging' : ''} ${snapping ? 'is-snapping' : ''} ${navFade ? 'is-navfade' : ''}`}
@@ -350,6 +366,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '' }: 
       </aside>
     </div>}
     <div className="viewer-filmstrip">{photos.map((item, itemIndex) => <button key={item.id} onClick={() => navigate(itemIndex)} className={itemIndex === index ? 'active' : ''} aria-label={t('viewer.thumb', { index: itemIndex + 1 })} aria-current={itemIndex === index ? 'true' : undefined}><ViewerThumb id={item.id} guestToken={guestToken} /></button>)}</div>
+    <PhotoActionBar actions={actions} variant="dark" overlay />
   </div>, document.body);
 }
 

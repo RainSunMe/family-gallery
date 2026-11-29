@@ -52,6 +52,40 @@ button,a,input,select,textarea{outline-offset:3px}
 [hidden]{display:none!important}
 ::selection{background:#d4d4d8;color:#0a0a0a}
 .glass{background:color-mix(in srgb,var(--color-surface) 72%,transparent);backdrop-filter:blur(28px) saturate(160%)}
+/* Bottom action bar shared by multi-select and the photo viewer.
+   Icon over label: three actions have to sit inside one thumb-wide bar, and a
+   text row would have to shrink the words to fit. It floats, so a long grid does
+   not need a spacer at the end. Centred on the content column (the 232px sidebar
+   offsets it on desktop) and lifted above the mobile dock, which stays visible
+   underneath. */
+.photo-actions{position:fixed;left:calc(50% + 116px);bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:40;display:flex;align-items:stretch;gap:2px;padding:6px;border-radius:18px;max-width:calc(100vw - 28px);border:1px solid #ffffffb0;background:color-mix(in srgb,var(--color-surface) 74%,transparent);backdrop-filter:blur(28px) saturate(180%);box-shadow:0 12px 32px -8px #10182838,0 2px 8px -2px #1018281a;animation:context-in .16s ease}
+.photo-actions button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:66px;padding:7px 10px;border-radius:12px;font-size:11px;line-height:1.35;color:var(--color-ink);white-space:nowrap;transition:background .16s,color .16s}
+.photo-actions button:hover:not(:disabled){background:color-mix(in srgb,var(--color-ink) 7%,transparent)}
+.photo-actions button:disabled{opacity:.4;cursor:default}
+.photo-actions button.danger{color:#a25142}
+.photo-actions .icon{width:20px;height:20px;stroke-width:1.7}
+.photo-actions.is-dark{border-color:#ffffff1f;background:#1b1d22cc;box-shadow:0 12px 32px -8px #00000073}
+.photo-actions.is-dark button{color:#ffffffd6}
+.photo-actions.is-dark button:hover:not(:disabled){background:#ffffff14}
+.photo-actions.is-dark button.danger{color:#e08a72}
+/* The dock is a bottom pill on top-level pages and absent on secondary ones
+   (an album, where the top bar carries a back arrow instead). The page tells the
+   bar which case it is, because a stylesheet cannot see the shell's state and
+   guessing with :has() broke the viewer's own offset. */
+@media(max-width:1023px){
+ .photo-actions{left:50%}
+ .photo-actions.has-dock{bottom:calc(82px + env(safe-area-inset-bottom))}
+ .photo-actions button{min-width:60px;padding:7px 8px;font-size:11px}
+}
+/* Inside the viewer there is no dock, and on a phone the filmstrip would compete
+   with the bar for the same 70px of screen, so the thumbnails step aside and the
+   bar sits on the bottom edge. On desktop the filmstrip stays and the bar floats
+   just above it. */
+.photo-actions.is-overlay{left:50%;bottom:calc(104px + env(safe-area-inset-bottom))}
+@media(max-width:700px){
+ .photo-actions.is-overlay{bottom:calc(16px + env(safe-area-inset-bottom))}
+ .photo-viewer.has-actions .viewer-filmstrip{display:none}
+}
 /* Login hero: one photograph as backdrop, darkened by a semi-transparent scrim
    so the copy keeps AA contrast in both light and dark themes.
    Photo: Unsplash (photo-1511895426328-dc8714191300), Unsplash License —

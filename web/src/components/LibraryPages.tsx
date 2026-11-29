@@ -9,6 +9,7 @@ import { Dialog, Empty, Loading, Note } from './ui';
 import { useLocale, useT } from '../lib/i18n';
 import { usePageTitleScroll, useHeaderBack, useHeaderDownload, useHeaderShare, useHeaderMore } from './HeaderTitleContext';
 import { PhotoGrid, PhotoViewer } from './PhotoGrid';
+import { PhotoActionBar } from './PhotoActionBar';
 
 // Compacts two capture timestamps into one readable range. Photos are stored in
 // UTC; dates are rendered in the visitor's own time zone, so "same day" is
@@ -168,13 +169,23 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
   };
   return <div className="page">
     <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}><h1 className="page-title">{album?.name || t('photos.title')}<span className="text-accent">.</span></h1><p className="page-description">{album?.description || t('photos.description')}</p></div></div>
-    {album && <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted mb-6 -mt-3"><span className="inline-flex items-center gap-1.5"><Image className="w-3.5 h-3.5" />{t('photos.count', { count: album.photo_count })}</span>{takenRange && <span className="inline-flex items-center gap-1.5" title={t('photos.takenRange', { range: takenRange })}><CalendarRange className="w-3.5 h-3.5" />{takenRange}</span>}<span className="inline-flex items-center gap-1.5"><Link2 className="w-3.5 h-3.5" />{guestToken ? t('photos.guest') : album.shared ? t('albums.shared') : t('albums.private')}</span></div>}
+    {/* Selecting swaps the album meta row for a selection header: the count,
+        select-all and the way out sit where the eye already is, and the actions
+        themselves moved to the bottom bar where a thumb can reach them. */}
+    {selecting ? <div className="flex items-center gap-3 mb-6 -mt-3">
+      <button className="icon-btn -ml-2" onClick={finishSelection} aria-label={t('photos.cancelSelection')}><X className="icon" /></button>
+      <strong className="text-[15px] font-medium">{selected.size ? t('photos.selected', { count: selected.size }) : t('photos.select')}</strong>
+      <button className="ml-auto text-xs text-accent" onClick={() => setSelected(selected.size === photos.length ? new Set() : new Set(photos.map(photo => photo.id)))}>{selected.size === photos.length && photos.length > 0 ? t('photos.deselectAll') : t('photos.selectAll')}</button>
+    </div> : album && <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted mb-6 -mt-3"><span className="inline-flex items-center gap-1.5"><Image className="w-3.5 h-3.5" />{t('photos.count', { count: album.photo_count })}</span>{takenRange && <span className="inline-flex items-center gap-1.5" title={t('photos.takenRange', { range: takenRange })}><CalendarRange className="w-3.5 h-3.5" />{takenRange}</span>}<span className="inline-flex items-center gap-1.5"><Link2 className="w-3.5 h-3.5" />{guestToken ? t('photos.guest') : album.shared ? t('albums.shared') : t('albums.private')}</span></div>}
     {isLoading ? <Loading rows={2} /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('photos.loadError')} description={error.message} action={<button className="btn btn-secondary" onClick={() => refetch()}>{t('common.retry')}</button>} /> : photos.length ? <><PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected} onSelect={select} onStartSelection={startSelection} onOpen={setViewer} onSetCover={canSetCover && albumID ? setCover : undefined} onTrash={canTrash ? photo => onTrash?.([photo.id]) : undefined} />{hasNextPage && <div ref={moreRef} className="flex justify-center mt-8"><button className="btn btn-secondary" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>{isFetchingNextPage ? <LoaderCircle className="icon animate-spin" /> : <ChevronDown className="icon" />}{isFetchingNextPage ? t('photos.loadingMore') : t('photos.loadMore')}</button></div>}</> : <Empty icon={<Image className="w-8 h-8" />} title={t('photos.emptyTitle')} description={albumID ? t('photos.emptyAlbum') : t('photos.emptyAll')} action={onUpload && <button className="btn btn-secondary" onClick={onUpload}><ArrowUpFromLine className="icon" />{t('photos.chooseUpload')}</button>} />}
-    {selecting && <div className="selection-bar glass"><span className="text-xs font-medium">{selected.size ? t('photos.selected', { count: selected.size }) : t('photos.select')}</span><button className="text-xs text-accent" onClick={() => setSelected(selected.size === photos.length ? new Set() : new Set(photos.map(photo => photo.id)))}>{selected.size === photos.length ? t('photos.deselectAll') : t('photos.selectAll')}</button><button className="btn btn-primary" disabled={!selected.size} onClick={() => setDownload(true)}><ArrowDownToLine className="icon" />{t('photos.download')}</button>{canTrash && <button className="btn btn-secondary text-[#a25142]" disabled={!selected.size} onClick={() => { onTrash?.([...selected]); finishSelection(); }}><Trash2 className="icon" />{t('photos.trash')}</button>}<button className="icon-btn" onClick={finishSelection} aria-label={t('photos.cancelSelection')}><X className="icon" /></button></div>}
-    {viewer !== null && <PhotoViewer photos={photos} initialIndex={viewer} onClose={() => setViewer(null)} guestToken={guestToken} />}
+    {selecting && <PhotoActionBar dockVisible={!albumID && !guestToken} actions={[
+      { key: 'download', label: t('photos.download'), icon: ArrowDownToLine, onClick: () => setDownload(true), disabled: !selected.size },
+      ...(canSetCover && albumID && selected.size === 1 ? [{ key: 'cover', label: t('grid.setCover'), icon: Images, onClick: () => { const [id] = [...selected]; const photo = photos.find(item => item.id === id); if (photo) void setCover(photo); finishSelection(); } }] : []),
+      ...(canTrash ? [{ key: 'trash', label: t('photos.trash'), icon: Trash2, danger: true, onClick: () => { onTrash?.([...selected]); finishSelection(); }, disabled: !selected.size }] : []),
+    ]} />}
+    {viewer !== null && <PhotoViewer photos={photos} initialIndex={viewer} onClose={() => setViewer(null)} guestToken={guestToken} onSetCover={canSetCover && albumID ? setCover : undefined} onTrash={canTrash ? photo => onTrash?.([photo.id]) : undefined} />}
     {download && targetAlbum && <DownloadDialog albumID={targetAlbum} photoIDs={[...selected]} guestToken={guestToken} onClose={() => setDownload(false)} />}
     {editing && album && <EditAlbumDialog album={album} onClose={() => setEditing(false)} onSaved={albumSaved} />}
-    <style>{`.selection-bar{position:fixed;left:calc(50% + 116px);bottom:24px;transform:translateX(-50%);z-index:30;display:flex;align-items:center;gap:12px;padding:9px 10px 9px 18px;border:1px solid #ffffffb0;border-radius:13px;box-shadow:0 10px 36px #2342471c;white-space:nowrap}.selection-bar .btn{min-height:36px;font-size:12px}.selection-bar .icon-btn{width:38px;height:38px}@media(max-width:1023px){.selection-bar{left:50%;bottom:91px;gap:8px;padding-left:12px;max-width:calc(100vw - 28px)}.selection-bar .btn{font-size:11px}}`}</style>
   </div>;
 }
 
