@@ -109,6 +109,10 @@ export const listPeople = (include?: 'suspect') => api<{ items: Person[] }>(incl
 // Rescues a cluster the worker flagged as a bystander. Only the flag changes, so
 // the same face is still matched to this person next time it appears.
 export const keepPerson = (id: string) => api<{ updated: boolean }>(`/people/${id}/keep`, { method: 'POST', body: '{}' });
+// The inverse: moves a cluster to the passers-by list. This is what "delete"
+// means on the person page, because a real deletion would drop the centroid and
+// the next sighting of the same face would become a brand new stranger.
+export const markPerson = (id: string) => api<{ updated: boolean }>(`/people/${id}/mark`, { method: 'POST', body: '{}' });
 export const renamePerson = (id: string, label: string) => api<{ updated: boolean }>(`/people/${id}`, { method: 'PATCH', body: JSON.stringify({ label }) });
 // Overrides the automatic portrait. The server rejects a photo this person does
 // not appear in, so a wrong id cannot make the roster show a stranger's face.

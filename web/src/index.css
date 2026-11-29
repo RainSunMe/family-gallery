@@ -309,6 +309,12 @@ select.field option{background:var(--color-surface);color:var(--color-ink);paddi
  .dialog-handle{display:block;width:36px;height:4px;margin:0 auto;border-radius:9px;background:var(--color-line)}
  .dialog-grip:hover .dialog-handle{background:var(--color-muted)}
  .dialog-actions .btn{min-height:44px}
+ /* On a drawer the "cancel" button is redundant: the grip, a tap outside and
+    Escape all close it, and the two buttons shared a 44px row that the primary
+    action needed more. Hiding it also removes the chance of tapping the safe
+    option by muscle memory when the other one was meant. */
+ .dialog-actions .btn-secondary{display:none}
+ .dialog-actions .btn{flex:1}
  .dialog-close{margin-top:-8px}
  .toast{left:50%;bottom:96px;font-size:12px;min-width:220px;justify-content:center}
 }

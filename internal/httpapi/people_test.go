@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -284,5 +285,49 @@ func TestStrangerListingIsSeparateFromTheRoster(t *testing.T) {
 	}
 	if len(body.Items) != 1 || body.Items[0].ID != "passer" {
 		t.Fatalf("suspect listing = %+v, want only the passer-by", body.Items)
+	}
+}
+
+// "Delete" on a person page is really "move to possibly passers-by": the row, the
+// links and therefore the centroid stay, so the same face is recognised again
+// instead of minting a fresh stranger on its next appearance. The opposite (a real
+// DELETE) is still reachable from the API for an admin, and is tested by the
+// requirement that this one is not it.
+func TestMarkPersonKeepsTheLinks(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPerson(t, api, "pe1")
+	if _, err := api.db.Exec(`INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,updated_at) VALUES('ph1','pe1','ai','suggested',0.9,'0.1,0.1,0.2,0.2','t')`); err != nil {
+		t.Fatalf("seed links: %v", err)
+	}
+	router := chi.NewRouter()
+	router.Post("/people/{personID}/mark", api.markPerson)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/people/pe1/mark", strings.NewReader("{}")))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", recorder.Code, recorder.Body.String())
+	}
+
+	var suspect int
+	if err := api.db.QueryRow(`SELECT suspect FROM people WHERE id='pe1'`).Scan(&suspect); err != nil {
+		t.Fatalf("read person: %v", err)
+	}
+	if suspect != 1 {
+		t.Fatalf("suspect = %d, want 1", suspect)
+	}
+	// The part that makes this reversible and keeps the face recognisable.
+	var links int
+	if err := api.db.QueryRow(`SELECT COUNT(*) FROM photo_people WHERE person_id='pe1'`).Scan(&links); err != nil {
+		t.Fatalf("count links: %v", err)
+	}
+	if links != 1 {
+		t.Fatalf("links = %d, want the row kept", links)
+	}
+	var deleted sql.NullString
+	if err := api.db.QueryRow(`SELECT deleted_at FROM people WHERE id='pe1'`).Scan(&deleted); err != nil {
+		t.Fatalf("read deleted_at: %v", err)
+	}
+	if deleted.Valid && deleted.String != "" {
+		t.Fatalf("deleted_at = %q, want the row not deleted", deleted.String)
 	}
 }

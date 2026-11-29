@@ -70,7 +70,7 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
   const t = useT();
   const site = useSite();
   const queryClient = useQueryClient();
-  const { title: headerTitle, back, download, share, more } = useHeaderTitleState();
+  const { title: headerTitle, back, download, share, noCreate, more } = useHeaderTitleState();
   const active = (to: string) => pathname === to
     || (to === '/albums' && pathname.startsWith('/albums/'))
     || (to === '/people' && pathname.startsWith('/people/'));
@@ -149,13 +149,13 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
         <div className="flex items-center p-0 topbar-actions">
           {share && <button className="icon-btn plain-action topbar-icon topbar-search" onClick={openShare} aria-label={t('nav.shareAlbum')}><Link2 className="icon" /></button>}
           {queueCount > 0 && <Link to="/uploads" className="icon-btn plain-action topbar-icon" aria-label={t('queue.activeCount', { count: queueCount })} title={t('queue.activeCount', { count: queueCount })}><UploadCloud className="icon" /></Link>}
-          <div className="relative topbar-create" ref={createRef}>
+          {!noCreate && <div className="relative topbar-create" ref={createRef}>
             <button className="icon-btn topbar-icon create-button" onClick={() => setCreating(value => !value)} aria-label={t('nav.create')} aria-expanded={creating} aria-haspopup="menu"><Plus className="icon" /></button>
             {creating && <div className="create-menu" role="menu">
               <button role="menuitem" onClick={() => create(onUpload)}><ImagePlus className="icon" /><span><strong>{t('nav.addPhotos')}</strong><small>{t('nav.addPhotosHint')}</small></span></button>
               <button role="menuitem" onClick={() => create(onNewAlbum)}><FolderPlus className="icon" /><span><strong>{t('nav.newAlbum')}</strong><small>{t('nav.newAlbumHint')}</small></span></button>
             </div>}
-          </div>
+          </div>}
           {hasMore && <div className="relative topbar-more" ref={moreRef}>
             <button className="icon-btn topbar-icon" onClick={() => setMoreOpen(value => !value)} aria-label={t('nav.more')} aria-expanded={moreOpen} aria-haspopup="menu"><MoreHorizontal className="icon" /></button>
             {moreOpen && <div className="more-menu" role="menu">

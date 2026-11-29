@@ -254,6 +254,27 @@ func (a *API) keepPerson(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 }
 
+// markPerson moves a cluster to the passers-by list. It is the inverse of
+// keepPerson and, deliberately, not a deletion: the row keeps its links and the
+// worker keeps its centroid, so the same face is recognised again rather than
+// minting a fresh stranger every time it walks past the camera. Deleting instead
+// would lose the centroid, and the next sighting would create a new person.
+func (a *API) markPerson(w http.ResponseWriter, r *http.Request) {
+	personID := chi.URLParam(r, "personID")
+	result, err := a.db.ExecContext(r.Context(),
+		`UPDATE people SET suspect=1,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+		now(), personID)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	if rowsAffected(result) == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
 // mergePerson folds `id` into `into`. Only a tombstone is written: the links
 // stay where they are, so the operation is reversible and cannot lose a score,
 // a rejection or a locked row.

@@ -27,6 +27,11 @@ type HeaderContextValue = {
   setDownload: (id: string) => void;
   share: string;
   setShare: (albumID: string) => void;
+  // A page that has nothing to add can say so. The create button is the shell's,
+  // so without this a person page offered "add photos" that had nowhere to put
+  // them.
+  noCreate: boolean;
+  setNoCreate: (value: boolean) => void;
   more: HeaderMoreActions;
   setMore: (actions: HeaderMoreActions) => void;
 };
@@ -38,8 +43,9 @@ export function HeaderTitleProvider({ children }: { children: ReactNode }) {
   const [back, setBack] = useState('');
   const [download, setDownload] = useState('');
   const [share, setShare] = useState('');
+  const [noCreate, setNoCreate] = useState(false);
   const [more, setMore] = useState<HeaderMoreActions>({});
-  return <HeaderContext.Provider value={{ title, setTitle, back, setBack, download, setDownload, share, setShare, more, setMore }}>{children}</HeaderContext.Provider>;
+  return <HeaderContext.Provider value={{ title, setTitle, back, setBack, download, setDownload, share, setShare, noCreate, setNoCreate, more, setMore }}>{children}</HeaderContext.Provider>;
 }
 
 export function useHeaderTitleState() {
@@ -58,6 +64,12 @@ export function useHeaderDownload(id: string) {
 export function useHeaderShare(albumID: string) {
   const { setShare } = useHeaderTitleState();
   useEffect(() => { setShare(albumID); return () => setShare(''); }, [albumID, setShare]);
+}
+
+/** Hide the topbar create button on a page where adding content makes no sense. */
+export function useHeaderNoCreate() {
+  const { setNoCreate } = useHeaderTitleState();
+  useEffect(() => { setNoCreate(true); return () => setNoCreate(false); }, [setNoCreate]);
 }
 
 /**

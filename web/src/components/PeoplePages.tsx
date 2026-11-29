@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Pencil, Users } from 'lucide-react';
+import { ChevronDown, Pencil, Users } from 'lucide-react';
 import {
-  deletePerson, keepPerson, listPeople, listPhotos, mergePerson, renamePerson, setPersonCover,
+  keepPerson, listPeople, listPhotos, markPerson, mergePerson, renamePerson, setPersonCover,
   type Person, type Photo,
 } from '../lib/api';
 import { useT } from '../lib/i18n';
 import { Empty, Loading, Dialog } from './ui';
 import { PageHeading } from './LibraryPages';
-import { useHeaderBack, useHeaderMore, usePageTitleScroll } from './HeaderTitleContext';
+import { useHeaderBack, useHeaderMore, useHeaderNoCreate, usePageTitleScroll } from './HeaderTitleContext';
 import { PhotoGrid, PhotoViewer } from './PhotoGrid';
 
 // The people views are the family-facing half of the optional analysis module
@@ -22,13 +22,11 @@ const styles = `
   .people-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:14px}
   .person-card{position:relative;display:block;width:100%;border:1px solid var(--color-line);border-radius:14px;background:var(--color-surface);overflow:hidden;transition:border-color .15s ease,box-shadow .15s ease}
   .person-card:hover{border-color:var(--color-muted)}
-  .person-card.is-selected{border-color:var(--color-accent);box-shadow:0 0 0 2px var(--color-accent-soft)}
   .person-open{display:block;width:100%;padding:0;border:0;background:none;text-align:left;cursor:pointer;color:inherit;font:inherit}
   .person-placeholder{display:grid;place-items:center;width:100%;aspect-ratio:1;background:var(--color-soft);color:var(--color-muted)}
   .person-meta{display:block;padding:9px 11px 11px}
   .person-name{display:block;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .person-count{display:block;font-size:10.5px;color:var(--color-muted);margin-top:3px}
-  .person-check{position:absolute;top:8px;right:8px;z-index:2;width:28px;height:28px;display:grid;place-items:center;padding:0;border-radius:999px;border:1px solid #ffffffcc;background:color-mix(in srgb,var(--color-surface) 78%,transparent);backdrop-filter:blur(12px);cursor:pointer;color:var(--color-secondary)}
   /* The server crops a square portrait from the original photograph, so the card
      is a plain cover fit and the crop geometry lives in one place instead of
      being reproduced in CSS. */
@@ -38,15 +36,26 @@ const styles = `
      few percent of a frame and does not survive that scale up. */
   .person-cover-under{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:blur(2px);transform:scale(1.05);opacity:.9}
   .person-cover-over{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-  .person-card.is-selected .person-check{background:var(--color-accent);color:var(--color-canvas);border-color:transparent}
-  .people-bar{position:sticky;bottom:18px;z-index:20;display:flex;align-items:center;gap:10px;margin-top:22px;padding:9px 10px 9px 16px;border:1px solid var(--color-line);border-radius:14px;background:color-mix(in srgb,var(--color-surface) 86%,transparent);backdrop-filter:blur(20px) saturate(160%);box-shadow:0 10px 28px -12px #10182830}
-  /* The mobile dock is fixed at 12px + safe area with a 54px height, so a bar at
-     bottom:18px sits behind it and the merge buttons become unreachable. Lift it
-     clear of the dock: 12 + 54 + 12 breathing room. */
-  @media (max-width: 1023px){.people-bar{bottom:calc(78px + env(safe-area-inset-bottom))}}
-  .people-bar span{font-size:12px;color:var(--color-secondary)}
-  .people-bar .grow{flex:1}
-  .people-bar-actions{display:flex;gap:8px}
+  /* Two answers to "who is this", side by side so neither looks like the default
+     and the wrong one is not one tap away in a hidden toggle. */
+  .person-modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .person-mode{display:block;padding:10px 12px;text-align:left;border:1px solid var(--color-line);border-radius:11px;background:var(--color-surface);cursor:pointer;color:inherit;font:inherit;transition:border-color .15s ease,background .15s ease}
+  .person-mode:hover{border-color:var(--color-muted)}
+  .person-mode.is-active{border-color:var(--color-accent);background:var(--color-accent-soft)}
+  .person-mode strong{display:block;font-size:12.5px;font-weight:550}
+  .person-mode small{display:block;font-size:10.5px;color:var(--color-muted);margin-top:3px;line-height:1.5}
+  .person-candidates{max-height:min(46vh,320px);overflow:auto;margin-top:10px;display:flex;flex-direction:column;gap:4px}
+  .person-candidate{display:flex;align-items:center;gap:10px;width:100%;padding:7px 9px;border:1px solid transparent;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+  .person-candidate:hover{background:var(--color-soft)}
+  .person-candidate img{width:34px;height:34px;border-radius:8px;object-fit:cover;flex-shrink:0;background:var(--color-soft)}
+  .person-candidate strong{display:block;font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .person-candidate small{display:block;font-size:10.5px;color:var(--color-muted);margin-top:2px}
+  .strangers-fold{margin-top:26px;border-top:1px solid var(--color-line);padding-top:16px}
+  .strangers-toggle{display:flex;align-items:center;gap:8px;min-height:44px;padding:0;border:0;background:none;color:var(--color-secondary);font:inherit;font-size:12px;cursor:pointer}
+  .strangers-toggle:hover{color:var(--color-ink)}
+  .strangers-toggle .icon{width:15px;height:15px;transition:transform .18s ease}
+  .strangers-toggle .icon.is-open{transform:rotate(180deg)}
+  .strangers-note{margin:2px 0 14px;font-size:11px;line-height:1.9;color:var(--color-muted);max-width:56ch}
 `;
 
 export function PeoplePage({ onToast }: { onToast: (message: string) => void }) {
@@ -60,23 +69,28 @@ export function PeoplePage({ onToast }: { onToast: (message: string) => void }) 
   const { data: strangerData } = useQuery({ queryKey: ['people', 'suspect'], queryFn: async () => (await listPeople('suspect')).items });
   const strangers = useMemo(() => strangerData ?? [], [strangerData]);
   const [showStrangers, setShowStrangers] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [renaming, setRenaming] = useState<Person | null>(null);
-  const [merging, setMerging] = useState(false);
+  const [keeping, setKeeping] = useState('');
   // Keep the fallback array stable: a fresh `[]` on every render would retrigger
-  // the cleanup effect below and loop.
+  // effects that depend on it and loop.
   const people = useMemo(() => data ?? [], [data]);
-  const selectedPeople = people.filter(person => selected.includes(person.id));
 
-  useEffect(() => {
-    setSelected(ids => {
-      const next = ids.filter(id => people.some(person => person.id === id));
-      return next.length === ids.length ? ids : next;
-    });
-  }, [people]);
-
-  const toggle = (id: string) => setSelected(ids => ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id]);
   const open = (person: Person) => { void navigate({ to: '/people/$personID', params: { personID: person.id } }); };
+
+  // Rescuing a cluster only clears a flag, so the roster and this list both have
+  // to be refetched: the person moves from one to the other.
+  const keepStranger = async (person: Person) => {
+    setKeeping(person.id);
+    try {
+      await keepPerson(person.id);
+      await queryClient.invalidateQueries({ queryKey: ['people'] });
+      await queryClient.invalidateQueries({ queryKey: ['people', 'suspect'] });
+      onToast(t('people.strangersKept'));
+    } catch {
+      onToast(t('people.failed'));
+    } finally {
+      setKeeping('');
+    }
+  };
 
   return <div className="page">
     <style>{styles}</style>
@@ -84,101 +98,57 @@ export function PeoplePage({ onToast }: { onToast: (message: string) => void }) 
     {isLoading ? <Loading /> : error ? <Empty icon={<Users className="w-8 h-8" />} title={t('people.failed')} description={error.message} />
       : people.length === 0 ? <Empty icon={<Users className="w-8 h-8" />} title={t('people.emptyTitle')} description={t('people.emptyBody')} />
       : <div className="people-grid">
-        {people.map(person => {
-          const active = selected.includes(person.id);
-          // The check button is a separate hit area: a tap on the cover opens the
-          // person, a tap on the circle starts a merge. One button for both made
-          // "select two people" unreachable, because the first tap navigated.
-          return <div key={person.id} className={`person-card ${active ? 'is-selected' : ''}`}>
-            <button type="button" className="person-check" aria-label={t('people.selectHint')} aria-pressed={active}
-              onClick={() => toggle(person.id)}>{active ? <Check className="w-3.5 h-3.5" /> : null}</button>
-            <button type="button" className="person-open" onClick={() => open(person)}>
-              {person.cover_url ? <PersonCover person={person} /> : <span className="person-placeholder"><Users className="w-7 h-7" /></span>}
-              <span className="person-meta">
-                <span className="person-name">{person.label || t('people.unlabeled')}</span>
-                <span className="person-count">{t('people.photoCount', { count: person.photo_count })}</span>
-              </span>
-            </button>
-          </div>;
-        })}
+        {people.map(person => <div key={person.id} className="person-card">
+          {/* One tap target per card. Selecting two people to merge was a third
+              piece of state to explain on a screen whose only job is "open a
+              person": deciding that a face is a fragment of someone belongs on
+              that person's own page, where their photos are visible. */}
+          <button type="button" className="person-open" onClick={() => open(person)}>
+            {person.cover_url ? <PersonCover person={person} /> : <span className="person-placeholder"><Users className="w-7 h-7" /></span>}
+            <span className="person-meta">
+              <span className="person-name">{person.label || t('people.unlabeled')}</span>
+              <span className="person-count">{t('people.photoCount', { count: person.photo_count })}</span>
+            </span>
+          </button>
+        </div>)}
       </div>}
-
-    {selected.length > 0 && <div className="people-bar">
-      <span>{t('people.selected', { count: selected.length })}</span>
-      <span className="grow" />
-      <div className="people-bar-actions">
-        <button className="btn btn-secondary" onClick={() => setSelected([])}>{t('people.clear')}</button>
-        <button className="btn btn-primary" disabled={selected.length < 2} onClick={() => setMerging(true)}>{t('people.merge')}</button>
-      </div>
-    </div>}
-
-    {renaming && <RenamePerson person={renaming} onClose={() => setRenaming(null)} onSaved={message => {
-      setRenaming(null);
-      void queryClient.invalidateQueries({ queryKey: ['people'] });
-      onToast(message);
-    }} />}
-    {merging && <MergePeople people={selectedPeople} onClose={() => setMerging(false)} onDone={message => {
-      setMerging(false);
-      setSelected([]);
-      void queryClient.invalidateQueries({ queryKey: ['people'] });
-      onToast(message);
-    }} />}
 
     {people.length > 0 && <div className="mt-8 flex items-center gap-2 text-[11px] text-muted">
       <Pencil className="w-3.5 h-3.5" />
       <span>{t('people.renameDescription')}</span>
     </div>}
 
-    {/* A separate door rather than a filter on the grid: these are not people the
-        household failed to name, they are faces the worker thinks are strangers,
-        and mixing them in would make the roster's own count untrustworthy. */}
-    {strangers.length > 0 && <div className="mt-6">
-      <button type="button" className="btn btn-secondary" onClick={() => setShowStrangers(true)}>
-        <Users className="w-4 h-4" />
-        {t('people.strangersOpen', { count: strangers.length })}
+    {/* A fold, not a dialog. The roster and the passers-by are the same kind of
+        thing laid out the same way, so opening a modal to see the second list made
+        two views of one grid. It stays collapsed by default because the point of
+        the split is that the roster's own count can be trusted. */}
+    {strangers.length > 0 && <section className="strangers-fold">
+      <button type="button" className="strangers-toggle" aria-expanded={showStrangers}
+        onClick={() => setShowStrangers(open => !open)}>
+        <ChevronDown className={`icon ${showStrangers ? 'is-open' : ''}`} />
+        <span>{t('people.strangersOpen', { count: strangers.length })}</span>
       </button>
-    </div>}
-
-    {showStrangers && <StrangersDialog people={strangers} onClose={() => setShowStrangers(false)} onKept={message => {
-      void queryClient.invalidateQueries({ queryKey: ['people'] });
-      void queryClient.invalidateQueries({ queryKey: ['people', 'suspect'] });
-      onToast(message);
-    }} />}
+      {showStrangers && <>
+        <p className="strangers-note">{t('people.strangersDescription')}</p>
+        <div className="people-grid">
+          {strangers.map(person => <div key={person.id} className="person-card">
+            {person.cover_url ? <PersonCover person={person} /> : <span className="person-placeholder"><Users className="w-7 h-7" /></span>}
+            <span className="person-meta">
+              <span className="person-name">{person.label || t('people.unlabeled')}</span>
+              <span className="person-count">{t('people.photoCount', { count: person.photo_count })}</span>
+            </span>
+            {/* Only the rescue action: a cluster here is either a stranger, in
+                which case there is nothing to do, or a family member the worker
+                misjudged, in which case this is the one useful tap. */}
+            <button type="button" className="btn btn-secondary w-full" style={{ borderRadius: 0, borderWidth: '1px 0 0' }}
+              disabled={keeping === person.id} onClick={() => void keepStranger(person)}>
+              {t('people.strangersKeep')}
+            </button>
+          </div>)}
+        </div>
+      </>}
+    </section>}
   </div>;
-}
-
-// StrangersDialog lists the bystander candidates so one can be pulled back onto
-// the roster. Nothing here deletes: the row and its centroid stay, which is what
-// lets the same face be recognised again later.
-function StrangersDialog({ people, onClose, onKept }: { people: Person[]; onClose: () => void; onKept: (message: string) => void }) {
-  const t = useT();
-  const [busy, setBusy] = useState('');
-  const keep = async (person: Person) => {
-    setBusy(person.id);
-    try {
-      await keepPerson(person.id);
-      onKept(t('people.strangersKept'));
-    } finally {
-      setBusy('');
-    }
-  };
-  return <Dialog title={t('people.strangersTitle')} description={t('people.strangersDescription')} onClose={() => { if (!busy) onClose(); }}>
-    {people.length === 0
-      ? <p className="text-[12.5px] text-muted">{t('people.strangersEmpty')}</p>
-      : <div className="people-grid">
-        {people.map(person => <div key={person.id} className="person-card">
-          {person.cover_url ? <PersonCover person={person} /> : <span className="person-placeholder"><Users className="w-7 h-7" /></span>}
-          <span className="person-meta">
-            <span className="person-count">{t('people.photoCount', { count: person.photo_count })}</span>
-          </span>
-          <button type="button" className="btn btn-secondary w-full mt-2" disabled={busy === person.id}
-            onClick={() => void keep(person)}>{t('people.strangersKeep')}</button>
-        </div>)}
-      </div>}
-    <div className="dialog-actions">
-      <button className="btn btn-secondary" onClick={onClose} disabled={!!busy}>{t('common.close')}</button>
-    </div>
-  </Dialog>;
 }
 
 function PersonCover({ person }: { person: Person }) {
@@ -188,11 +158,28 @@ function PersonCover({ person }: { person: Person }) {
   </span>;
 }
 
-function RenamePerson({ person, onClose, onSaved }: { person: Person; onClose: () => void; onSaved: (message: string) => void }) {
+function RenamePerson({ person, others, onClose, onSaved }: {
+  person: Person; others: Person[]; onClose: () => void;
+  onSaved: (message: string, target?: string) => void;
+}) {
   const t = useT();
+  // Two questions, not one. "Who is this" has two very different answers: a face
+  // nobody has named yet, or a face that belongs to someone already on the
+  // roster. Asking for a name first made the second answer a two-step chore —
+  // type the same name again, then find the duplicate on the roster and merge it
+  // by hand.
+  const [mode, setMode] = useState<'new' | 'existing'>('new');
   const [label, setLabel] = useState(person.label);
+  const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const candidates = useMemo(() => others
+    .filter(other => other.label)
+    .filter(other => !query.trim() || other.label.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => b.photo_count - a.photo_count), [others, query]);
+  const anyNamed = others.some(other => other.label);
+
   const save = async () => {
     setBusy(true);
     setError('');
@@ -204,6 +191,21 @@ function RenamePerson({ person, onClose, onSaved }: { person: Person; onClose: (
       setBusy(false);
     }
   };
+
+  const fold = async (into: Person) => {
+    setBusy(true);
+    setError('');
+    try {
+      await mergePerson(person.id, into.id);
+      // The card that was open stops existing as its own entry, so land on the
+      // person it was folded into rather than on a now-empty page.
+      onSaved(t('people.merged'), into.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('people.failed'));
+      setBusy(false);
+    }
+  };
+
   // Choosing a portrait by hand has to be undoable, or the only way back to the
   // automatic pick is to remember which photo it used to be.
   const resetCover = async () => {
@@ -217,67 +219,54 @@ function RenamePerson({ person, onClose, onSaved }: { person: Person; onClose: (
       setBusy(false);
     }
   };
+
   return <Dialog title={t('people.renameTitle')} description={t('people.renameDescription')} onClose={() => { if (!busy) onClose(); }}>
-    <label className="field-label" htmlFor="person-name">{t('people.rename')}</label>
-    <input id="person-name" className="field" value={label} maxLength={40} autoFocus
-      onChange={event => setLabel(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void save(); } }} />
+    <div className="person-modes" role="radiogroup">
+      <button type="button" role="radio" aria-checked={mode === 'new'} disabled={busy}
+        className={`person-mode ${mode === 'new' ? 'is-active' : ''}`} onClick={() => setMode('new')}>
+        <strong>{t('people.renameNew')}</strong>
+        <small>{t('people.renameNewHint')}</small>
+      </button>
+      <button type="button" role="radio" aria-checked={mode === 'existing'} disabled={busy}
+        className={`person-mode ${mode === 'existing' ? 'is-active' : ''}`} onClick={() => setMode('existing')}>
+        <strong>{t('people.renameExisting')}</strong>
+        <small>{t('people.renameExistingHint')}</small>
+      </button>
+    </div>
+
+    {mode === 'new'
+      ? <input className="field mt-4" value={label} maxLength={40} autoFocus aria-label={t('people.rename')}
+        onChange={event => setLabel(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void save(); } }} />
+      : <div className="mt-4">
+        <input className="field" value={query} autoFocus aria-label={t('people.renameExistingHint')}
+          placeholder={t('people.renameExistingHint')} onChange={event => setQuery(event.target.value)} />
+        <div className="person-candidates">
+          {candidates.length === 0
+            ? <p className="text-[12.5px] text-muted py-3">{anyNamed ? t('people.noMatch') : t('people.renameExistingEmpty')}</p>
+            : candidates.map(other => <button key={other.id} type="button" className="person-candidate" disabled={busy}
+              onClick={() => void fold(other)}>
+              {other.cover_url && <img src={other.cover_url} alt="" loading="lazy" />}
+              <span className="min-w-0">
+                <strong>{other.label}</strong>
+                <small>{t('people.photoCount', { count: other.photo_count })}</small>
+              </span>
+            </button>)}
+        </div>
+      </div>}
+
     {error && <p className="text-xs text-[#a25142] mt-3">{error}</p>}
-    {person.cover_photo_id && <button className="btn btn-secondary w-full mt-3" onClick={() => void resetCover()} disabled={busy}>
+    {person.cover_photo_id && mode === 'new' && <button className="btn btn-secondary w-full mt-3" onClick={() => void resetCover()} disabled={busy}>
       {t('people.coverAuto')}
     </button>}
     <div className="dialog-actions">
       <button className="btn btn-secondary" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
-      <button className="btn btn-primary" onClick={() => void save()} disabled={busy}>{busy ? t('common.saving') : t('common.save')}</button>
+      {mode === 'new' && <button className="btn btn-primary" onClick={() => void save()} disabled={busy || !label.trim()}>{busy ? t('common.saving') : t('common.save')}</button>}
     </div>
   </Dialog>;
 }
 
-function MergePeople({ people, onClose, onDone }: { people: Person[]; onClose: () => void; onDone: (message: string) => void }) {
-  const t = useT();
-  // Default to keeping a name that already exists, otherwise the larger cluster:
-  // merging is the one action where guessing wrong forces the user to rename.
-  const [keeper, setKeeper] = useState(() => {
-    const named = people.find(person => person.label);
-    if (named) return named.id;
-    return [...people].sort((a, b) => b.photo_count - a.photo_count)[0]?.id ?? '';
-  });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const confirm = async () => {
-    if (!keeper) return;
-    setBusy(true);
-    setError('');
-    try {
-      for (const person of people) {
-        if (person.id !== keeper) await mergePerson(person.id, keeper);
-      }
-      onDone(t('people.merged'));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('people.failed'));
-      setBusy(false);
-    }
-  };
-  return <Dialog title={t('people.mergeTitle')} description={t('people.mergeDescription')} onClose={() => { if (!busy) onClose(); }}>
-    <p className="field-label">{t('people.mergeKeep')}</p>
-    <div className="flex flex-col gap-2">
-      {people.map(person => <label key={person.id} className="flex items-center gap-3 p-2.5 rounded-[10px] border" style={{ borderColor: keeper === person.id ? 'var(--color-accent)' : 'var(--color-line)' }}>
-        <input type="radio" name="keeper" checked={keeper === person.id} onChange={() => setKeeper(person.id)} />
-        <span className="min-w-0">
-          <strong className="block text-[13px] truncate">{person.label || t('people.unlabeled')}</strong>
-          <small className="block text-[10.5px] text-muted mt-0.5">{t('people.photoCount', { count: person.photo_count })}</small>
-        </span>
-      </label>)}
-    </div>
-    {error && <p className="text-xs text-[#a25142] mt-3">{error}</p>}
-    <div className="dialog-actions">
-      <button className="btn btn-secondary" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
-      <button className="btn btn-primary" onClick={() => void confirm()} disabled={busy}>{busy ? t('common.saving') : t('people.mergeConfirm')}</button>
-    </div>
-  </Dialog>;
-}
-
-export function PersonPage({ personID, canDelete = false, onToast }: { personID: string; canDelete?: boolean; onToast: (message: string) => void }) {
+export function PersonPage({ personID, onToast }: { personID: string; onToast: (message: string) => void }) {
   const t = useT();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -285,7 +274,7 @@ export function PersonPage({ personID, canDelete = false, onToast }: { personID:
   const person = people?.find(item => item.id === personID);
   const [renaming, setRenaming] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+  const [marking, setMarking] = useState(false);
   const [viewer, setViewer] = useState<number | null>(null);
   const selected = useMemo(() => new Set<string>(), []);
 
@@ -294,14 +283,22 @@ export function PersonPage({ personID, canDelete = false, onToast }: { personID:
   // ways out, and on a phone the dock is hidden as soon as `back` is set, which
   // is the behaviour a second-level page should have.
   useHeaderBack('/people');
+  // Nothing can be added to a person: their photos belong to albums. The button
+  // was on every page because the shell owns it, and here it had nowhere to put
+  // what it collected.
+  useHeaderNoCreate();
   const titleRef = usePageTitleScroll(person?.label || t('people.unlabeled'));
   const openRename = useCallback(() => setRenaming(true), []);
-  const openDelete = useCallback(() => setConfirming(true), []);
+  const openMark = useCallback(() => setConfirming(true), []);
   useHeaderMore({
     onEdit: person ? openRename : undefined,
     editLabel: t('people.rename'),
     editHint: t('people.renameHint'),
-    onDelete: person && canDelete ? openDelete : undefined,
+    // Not a deletion. A real one drops the worker's centroid along with the row,
+    // so the next sighting of the same face becomes a brand new stranger. Moving
+    // them to the passers-by list keeps the centroid, and the list is a place
+    // things can be pulled back out of.
+    onDelete: person ? openMark : undefined,
     deleteLabel: t('people.deleteShort'),
     deleteHint: t('people.deleteHint'),
   });
@@ -337,16 +334,17 @@ export function PersonPage({ personID, canDelete = false, onToast }: { personID:
     } catch { onToast(t('people.coverFailed')); }
   };
 
-  const removePerson = async () => {
+  const markAsStranger = async () => {
     if (!person) return;
-    setDeleting(true);
+    setMarking(true);
     try {
-      await deletePerson(person.id);
+      await markPerson(person.id);
       await queryClient.invalidateQueries({ queryKey: ['people'] });
-      onToast(t('people.deleted'));
+      await queryClient.invalidateQueries({ queryKey: ['people', 'suspect'] });
+      onToast(t('people.marked'));
       void navigate({ to: '/people' });
     } catch {
-      setDeleting(false);
+      setMarking(false);
       onToast(t('people.failed'));
     }
   };
@@ -369,16 +367,21 @@ export function PersonPage({ personID, canDelete = false, onToast }: { personID:
       </button>
     </div>}
 
-    {renaming && person && <RenamePerson person={person} onClose={() => setRenaming(false)} onSaved={message => {
-      setRenaming(false);
-      void queryClient.invalidateQueries({ queryKey: ['people'] });
-      onToast(message);
-    }} />}
+    {renaming && person && <RenamePerson person={person}
+      others={(people ?? []).filter(other => other.id !== person.id)}
+      onClose={() => setRenaming(false)} onSaved={(message, target) => {
+        setRenaming(false);
+        void queryClient.invalidateQueries({ queryKey: ['people'] });
+        onToast(message);
+        // A fold leaves this card absorbed into another one, so staying here
+        // would show a page for an entry that no longer has its own id.
+        if (target) void navigate({ to: '/people/$personID', params: { personID: target } });
+      }} />}
 
-    {confirming && person && <Dialog title={t('people.delete')} description={t('people.deleteDescription')} onClose={() => { if (!deleting) setConfirming(false); }}>
+    {confirming && person && <Dialog title={t('people.markTitle')} description={t('people.markDescription')} onClose={() => { if (!marking) setConfirming(false); }}>
       <div className="dialog-actions">
-        <button className="btn btn-secondary" onClick={() => setConfirming(false)} disabled={deleting}>{t('common.cancel')}</button>
-        <button className="btn btn-danger" disabled={deleting} onClick={() => void removePerson()}>{deleting ? t('common.saving') : t('people.delete')}</button>
+        <button className="btn btn-secondary" onClick={() => setConfirming(false)} disabled={marking}>{t('common.cancel')}</button>
+        <button className="btn btn-primary" disabled={marking} onClick={() => void markAsStranger()}>{marking ? t('common.saving') : t('people.markTitle')}</button>
       </div>
     </Dialog>}
 

@@ -118,6 +118,7 @@ func (a *API) Routes() http.Handler {
 		r.Get("/people/{personID}/portrait", a.personPortrait)
 		r.Patch("/people/{personID}", a.renamePerson)
 		r.Post("/people/{personID}/keep", a.keepPerson)
+		r.Post("/people/{personID}/mark", a.markPerson)
 		r.Post("/people/{personID}/merge", a.mergePerson)
 		r.Post("/people/merges/{mergeID}/undo", a.undoMerge)
 		r.Delete("/people/{personID}", a.requireAdmin(a.deletePerson))

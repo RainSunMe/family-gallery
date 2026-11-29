@@ -49,7 +49,7 @@ function PeopleRoute() { const actions = useFamilyActions(); return <PeoplePage 
 function PersonRoute() {
   const { personID } = personDetailRoute.useParams();
   const actions = useFamilyActions();
-  return <PersonPage personID={personID} canDelete={actions.role === 'admin'} onToast={actions.onToast} />;
+  return <PersonPage personID={personID} onToast={actions.onToast} />;
 }
 function SettingsRoute() {
   const actions = useFamilyActions();
