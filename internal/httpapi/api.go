@@ -115,6 +115,7 @@ func (a *API) Routes() http.Handler {
 		// Optional analysis views. The data is inert unless a worker has projected
 		// something into these tables; the shell decides whether to show the entry.
 		r.Get("/people", a.listPeople)
+		r.Get("/people/{personID}/portrait", a.personPortrait)
 		r.Patch("/people/{personID}", a.renamePerson)
 		r.Post("/people/{personID}/merge", a.mergePerson)
 		r.Post("/people/merges/{mergeID}/undo", a.undoMerge)

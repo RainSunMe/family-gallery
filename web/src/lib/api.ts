@@ -15,7 +15,7 @@ export type Photo = {
   burst_size?: number; burst_rank?: number; burst_best?: boolean;
 };
 export type Person = {
-  id: string; label: string; cover_url: string; cover_photo_id: string;
+  id: string; label: string; cover_url: string; cover_thumb_url?: string; cover_photo_id: string;
   /** Face box in the cover photo, "x,y,w,h" as fractions. Absent = show the whole thumbnail. */
   cover_bbox?: string;
   photo_count: number; updated_at: string;
@@ -101,6 +101,9 @@ export const listPhotos = (albumId = '', type = 'all', cursor = '', facet = '', 
 // list is a normal state, not an error.
 export const listPeople = () => api<{ items: Person[] }>('/people');
 export const renamePerson = (id: string, label: string) => api<{ updated: boolean }>(`/people/${id}`, { method: 'PATCH', body: JSON.stringify({ label }) });
+// Overrides the automatic portrait. The server rejects a photo this person does
+// not appear in, so a wrong id cannot make the roster show a stranger's face.
+export const setPersonCover = (id: string, photoID: string) => api<{ updated: boolean }>(`/people/${id}`, { method: 'PATCH', body: JSON.stringify({ label: undefined, cover_photo_id: photoID }) });
 export const mergePerson = (id: string, into: string) => api<{ kept: string; merged: string; photos: number; merge_id: string }>(`/people/${id}/merge`, { method: 'POST', body: JSON.stringify({ into }) });
 export const undoMerge = (mergeId: string) => api<{ restored: number }>(`/people/merges/${mergeId}/undo`, { method: 'POST', body: '{}' });
 export const deletePerson = (id: string) => api<void>(`/people/${id}`, { method: 'DELETE' });

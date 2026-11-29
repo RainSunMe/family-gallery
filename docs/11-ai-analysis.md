@@ -84,9 +84,28 @@ flowchart LR
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
 | GET | `/people` | 家庭 | 人物列表：名字、封面、照片数。封面由 `cover_photo_id` 或最高分归属推出 |
-| PATCH | `/people/{id}` | 家庭 | 改名字。只写 `label`，不改变归属 |
+| GET | `/people/{id}/portrait` | 家庭 | 方图头像，服务端从原图裁好并缓存（见下） |
+| PATCH | `/people/{id}` | 家庭 | 改名字 / 指定封面照。两个字段互相独立，缺省即不改动 |
 | POST | `/people/{id}/merge` | 家庭 | 合并到 `into`。迁移归属、写墓碑与合并日志 |
 | DELETE | `/people/{id}` | admin | 删除人物与它的归属行；照片本身不动 |
+
+### 头像为什么由服务端裁
+
+人脸只占画面几个百分点。把 480px 缩略图放大去填卡片，脸上只剩几十个真实像素；
+把 1600px 预览交给浏览器裁，也只是勉强够用。而直接把原图发给浏览器，等于让手机解码
+几十张全分辨率照片——几千兆像素缓冲，标签页会被系统杀掉。
+
+所以 `GET /people/{id}/portrait` 在服务端做一次：
+
+1. 按 `cover_photo_id` 优先、`bbox` 次优先取一个 `照片|人脸框`；
+2. 读**原图**（HEIC 等 Go 解码不了的原图回落到 1600px 预览）；
+3. 以人脸框中心为心、最长边 ×1.6 取正方形，滑进画面内而不是缩小；
+4. Catmull-Rom 缩放到 480×480，JPEG 落盘缓存到数据库同目录的 `portraits/`。
+
+URL 带 `?c=<照片+框的哈希>`，换封面就换 URL，因此可以 `immutable` 长缓存；
+缓存文件按同一哈希命名，重启不清、换封面自然换新文件。任何一步失败都返回 404，
+界面回落到已有的缩略图——缺一张头像不该让整页报错。
+
 
 照片筛选走同一个列表接口，`value` 对照片查询是不透明字符串：
 
@@ -169,7 +188,8 @@ CREATE TABLE IF NOT EXISTS worker_lease (
   expires_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 ```
 
-`bbox` 存百分比而不是像素，因此同一份数据可以在 480px 缩略图上裁出人脸封面。
+`bbox` 存百分比而不是像素，因此同一份数据在预览图和原图上都成立：worker 只送比例，
+主进程决定用哪个分辨率的源图去裁（当前用原图，见「头像为什么由服务端裁」）。
 
 ## worker：`cmd/worker`
 
@@ -322,6 +342,9 @@ worker 库里还有 `centroid(旧 id)` 与一批 `embedding → 旧 id` 的映�
 | `family-gallery-face` | `face/Dockerfile` | 与 worker 同机 | 首次启动要能下载模型 |
 
 worker 与 face 的部署文件在仓库根：`compose.worker.yaml` + `worker.env.example`。
+
+主服务的方图头像缓存在数据卷里的 `portraits/`（与 `gallery.db` 同目录）。它完全可丢弃：
+删掉后下一次请求会重新从原图裁，唯一的代价是那一批请求慢一点，所以不需要纳入备份。
 
 ```bash
 cp worker.env.example worker.env     # 填入 GALLERY_URL 与 INTEGRATION_TOKEN

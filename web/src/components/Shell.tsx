@@ -162,9 +162,9 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
               {/* Same row anatomy as the create menu: a label plus one line of
                   explanation, because "delete" here takes the whole album with
                   it and that is not obvious from two words. Destructive last. */}
-              {more.onEdit && <button role="menuitem" onClick={() => moreAction(more.onEdit)}><Pencil className="icon" /><span><strong>{t('albums.edit')}</strong><small>{t('albums.editHint')}</small></span></button>}
+              {more.onEdit && <button role="menuitem" onClick={() => moreAction(more.onEdit)}><Pencil className="icon" /><span><strong>{more.editLabel || t('albums.edit')}</strong><small>{more.editHint || t('albums.editHint')}</small></span></button>}
               {download && <button role="menuitem" onClick={() => moreAction(() => setDownloading(true))}><ArrowDownToLine className="icon" /><span><strong>{t('nav.downloadAlbum')}</strong><small>{t('nav.downloadAlbumHint')}</small></span></button>}
-              {more.onDelete && <button role="menuitem" className="danger" onClick={() => moreAction(more.onDelete)}><Trash2 className="icon" /><span><strong>{t('albums.delete')}</strong><small>{t('albums.deleteHint')}</small></span></button>}
+              {more.onDelete && <button role="menuitem" className="danger" onClick={() => moreAction(more.onDelete)}><Trash2 className="icon" /><span><strong>{more.deleteLabel || t('albums.delete')}</strong><small>{more.deleteHint || t('albums.deleteHint')}</small></span></button>}
             </div>}
           </div>}
         </div>

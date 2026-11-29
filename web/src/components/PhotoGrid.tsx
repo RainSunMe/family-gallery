@@ -14,13 +14,15 @@ const burstStyles = `
   .photo-burst svg{width:10px;height:10px}
 `;
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, onTrash, onSetBurstBest }: {
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
   onSelect: (id: string) => void;
   /** Select or clear a whole day at once. */
   onSelectMany?: (ids: string[], select: boolean) => void;
   onStartSelection: (id: string) => void; onOpen: (index: number) => void;
   onSetCover?: (photo: Photo) => void | Promise<void>;
+  /** Overrides the "set as album cover" wording, e.g. for a person portrait. */
+  coverLabel?: string;
   onTrash?: (photo: Photo) => void;
   /** Promote this frame to its burst's pick. Only offered when it is not the pick. */
   onSetBurstBest?: (photo: Photo) => void | Promise<void>;
@@ -97,7 +99,7 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
     <button role="menuitem" autoFocus onClick={() => { onStartSelection(contextPhoto.id); setContext(null); }}><CheckSquare2 className="icon" />{t('grid.multiSelect')}</button>
     <button role="menuitem" onClick={() => { onOpen(context.index); setContext(null); }}><ImageIcon className="icon" />{t('grid.viewPhoto')}</button>
     {onSetBurstBest && (contextPhoto.burst_size || 0) > 1 && !contextPhoto.burst_best && <button role="menuitem" onClick={() => { void onSetBurstBest(contextPhoto); setContext(null); }}><Star className="icon" />{t('grid.setBurstBest')}</button>}
-    {onSetCover && <button role="menuitem" onClick={() => { void onSetCover(contextPhoto); setContext(null); }}><ImageIcon className="icon" />{t('grid.setCover')}</button>}
+    {onSetCover && <button role="menuitem" onClick={() => { void onSetCover(contextPhoto); setContext(null); }}><ImageIcon className="icon" />{coverLabel || t('grid.setCover')}</button>}
     {onTrash && <button role="menuitem" className="danger" onClick={() => { onTrash(contextPhoto); setContext(null); }}><Trash2 className="icon" />{t('grid.moveToTrash')}</button>}
   </div>}
   </div>;

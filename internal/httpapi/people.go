@@ -21,10 +21,13 @@ import (
 )
 
 type Person struct {
-	ID           string `json:"id"`
-	Label        string `json:"label"`
-	CoverURL     string `json:"cover_url"`
-	CoverPhotoID string `json:"cover_photo_id"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	CoverURL string `json:"cover_url"`
+	// CoverThumbURL is the 480px tile, offered as a low-resolution placeholder
+	// while the preview that the crop actually uses is still downloading.
+	CoverThumbURL string `json:"cover_thumb_url,omitempty"`
+	CoverPhotoID  string `json:"cover_photo_id"`
 	// CoverBBox is the face in the cover photo, as "x,y,w,h" fractions. The
 	// roster shows faces, not whole photos: without it every card is a picture of
 	// a room with a person somewhere in it. Empty means "no box recorded", and
@@ -44,19 +47,23 @@ const personPhotoCount = `(SELECT COUNT(DISTINCT pp.photo_id) FROM photo_people 
    WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
      AND pp.state!='rejected' AND ph.deleted_at IS NULL)`
 
+// personCoverExpr resolves one person's cover as "photo_id|bbox". It is a single
+// subquery on purpose: two subqueries could pick different photos and crop one
+// photo's coordinates out of another. A cover chosen by a person wins over the
+// best-scoring face, but its own box is still preferred inside that photo, so a
+// human choice does not lose the face position along with the photo.
+const personCoverExpr = `COALESCE((SELECT pp.photo_id || '|' || pp.bbox FROM photo_people pp
+   JOIN people owner ON owner.id=pp.person_id
+   JOIN photos ph ON ph.id=pp.photo_id
+   WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
+     AND pp.state!='rejected' AND ph.deleted_at IS NULL
+   ORDER BY (pp.photo_id = NULLIF(p.cover_photo_id,'')) DESC,
+            (pp.bbox<>'') DESC, pp.score DESC, pp.updated_at DESC LIMIT 1),'')`
+
 func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.updated_at,
 	 `+personPhotoCount+`,
-	 -- The cover and its face box come from one subquery so they always describe
-	 -- the same row. Two separate subqueries could pick different photos and crop
-	 -- the wrong face.
-	 COALESCE((SELECT pp.photo_id || '|' || pp.bbox FROM photo_people pp
-	    JOIN people owner ON owner.id=pp.person_id
-	    JOIN photos ph ON ph.id=pp.photo_id
-	    WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
-	      AND pp.state!='rejected' AND ph.deleted_at IS NULL
-	    ORDER BY (pp.bbox<>'') DESC, pp.score DESC, pp.updated_at DESC LIMIT 1),''),
-	 COALESCE(NULLIF(p.cover_photo_id,''),'')
+	 `+personCoverExpr+`
 	 FROM people p
 	 WHERE p.deleted_at IS NULL AND p.merged_into=''
 	   -- A person that was claimed but never got a photo is a leftover from an
@@ -76,8 +83,8 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	coverIDs := make([]string, 0)
 	for rows.Next() {
 		var item Person
-		var coverRef, explicitCover string
-		if err := rows.Scan(&item.ID, &item.Label, &item.UpdatedAt, &item.PhotoCount, &coverRef, &explicitCover); err != nil {
+		var coverRef string
+		if err := rows.Scan(&item.ID, &item.Label, &item.UpdatedAt, &item.PhotoCount, &coverRef); err != nil {
 			a.internal(w, err)
 			return
 		}
@@ -85,33 +92,36 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 		if photoID, bbox, found := strings.Cut(coverRef, "|"); found {
 			item.CoverPhotoID, item.CoverBBox = photoID, bbox
 		}
-		// An album-style choice made by a person wins over the best-scoring face.
-		if explicitCover != "" {
-			item.CoverPhotoID, item.CoverBBox = explicitCover, ""
-		}
 		items = append(items, item)
 		coverIDs = append(coverIDs, item.CoverPhotoID)
 	}
-	// One query for every cover, so a long roster does not become N+1 round trips.
-	keys := a.thumbKeys(r, coverIDs)
+	// The sharp layer is a portrait the server cropped from the original
+	// photograph (portraits.go). The 480px tile is only the blurred stand-in that
+	// fills the square until it arrives.
+	thumbs := a.photoKeys(r, coverIDs, "thumb_key")
 	for index := range items {
-		if key := keys[items[index].CoverPhotoID]; key != "" {
-			items[index].CoverURL, _ = a.store.SignRead(r.Context(), key, "")
+		if items[index].CoverPhotoID != "" {
+			items[index].CoverURL = portraitURL(items[index].ID, items[index].CoverPhotoID, items[index].CoverBBox)
+		}
+		if key := thumbs[items[index].CoverPhotoID]; key != "" {
+			items[index].CoverThumbURL, _ = a.store.SignRead(r.Context(), key, "")
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
-// thumbKeys resolves a batch of photo ids to their thumbnail object keys.
-func (a *API) thumbKeys(r *http.Request, ids []string) map[string]string {
+// photoKeys resolves a batch of photo ids to one object-key column, so a long
+// roster does not become N+1 round trips.
+func (a *API) photoKeys(r *http.Request, ids []string, column string) map[string]string {
 	out := make(map[string]string, len(ids))
 	unique := uniqueStrings(ids)
 	if len(unique) == 0 {
 		return out
 	}
+	// The column is one of two literals chosen by the caller, never user input.
 	args := toArgs(unique)
 	rows, err := a.db.QueryContext(r.Context(),
-		`SELECT id,thumb_key FROM photos WHERE id IN (`+placeholders(len(unique))+`) AND deleted_at IS NULL`, args...)
+		`SELECT id,`+column+` FROM photos WHERE id IN (`+placeholders(len(unique))+`) AND deleted_at IS NULL`, args...)
 	if err != nil {
 		return out
 	}
@@ -127,26 +137,75 @@ func (a *API) thumbKeys(r *http.Request, ids []string) map[string]string {
 
 func (a *API) renamePerson(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Label string `json:"label"`
+		Label *string `json:"label"`
+		// CoverPhotoID is optional. When set, the roster crops that photo instead
+		// of the best-scoring face, which is what a person does when the automatic
+		// pick is a photo where only half of the face is visible.
+		CoverPhotoID *string `json:"cover_photo_id"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	label := strings.TrimSpace(input.Label)
-	if len([]rune(label)) > 40 {
+	// Both fields are optional and independent: the viewer's "use as portrait"
+	// sends only cover_photo_id, and the rename dialog sends only label. Treating
+	// an absent field as "clear it" made setting a portrait erase the name, which
+	// looked like the person had been lost.
+	var label string
+	if input.Label != nil {
+		label = strings.TrimSpace(*input.Label)
+		if len([]rune(label)) > 40 {
+			writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+			return
+		}
+	}
+	if input.Label == nil && input.CoverPhotoID == nil {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
 		return
 	}
-	result, err := a.db.ExecContext(r.Context(),
-		`UPDATE people SET label=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
-		label, now(), chi.URLParam(r, "personID"))
-	if err != nil {
-		a.internal(w, err)
-		return
+	personID := chi.URLParam(r, "personID")
+	if input.CoverPhotoID != nil {
+		photoID := strings.TrimSpace(*input.CoverPhotoID)
+		// An empty string clears the choice and falls back to the automatic pick.
+		// A non-empty one must be a photo this person actually appears in, or the
+		// roster would crop a stranger's face and call it their portrait.
+		if photoID != "" {
+			var exists int
+			if err := a.db.QueryRowContext(r.Context(),
+				`SELECT COUNT(*) FROM photo_people pp JOIN people owner ON owner.id=pp.person_id
+				 WHERE pp.photo_id=? AND (pp.person_id=? OR owner.merged_into=?)
+				   AND pp.state!='rejected'`, photoID, personID, personID).Scan(&exists); err != nil {
+				a.internal(w, err)
+				return
+			}
+			if exists == 0 {
+				writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+				return
+			}
+		}
+		result, err := a.db.ExecContext(r.Context(),
+			`UPDATE people SET cover_photo_id=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+			photoID, now(), personID)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		if rowsAffected(result) == 0 {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+			return
+		}
 	}
-	if rowsAffected(result) == 0 {
-		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
-		return
+	if input.Label != nil {
+		result, err := a.db.ExecContext(r.Context(),
+			`UPDATE people SET label=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+			label, now(), personID)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		if rowsAffected(result) == 0 {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
 }

@@ -5,8 +5,18 @@ import type { ReactNode } from 'react';
  * Extra actions that belong to the page rather than to the shell. The shell owns
  * the button and the menu; the page only says what goes in it, so an album can
  * contribute "edit" and "delete" without the topbar knowing what an album is.
+ *
+ * The labels are optional overrides. "Rename" and "Edit" are the same menu slot
+ * but not the same word, and a person is not an album.
  */
-export type HeaderMoreActions = { onEdit?: () => void; onDelete?: () => void };
+export type HeaderMoreActions = {
+  onEdit?: () => void;
+  editLabel?: string;
+  editHint?: string;
+  onDelete?: () => void;
+  deleteLabel?: string;
+  deleteHint?: string;
+};
 
 type HeaderContextValue = {
   title: string;
@@ -58,12 +68,12 @@ export function useHeaderShare(albumID: string) {
  * stable wrapper would keep pointing at the album the page was first mounted
  * for after the user navigates to a different one.
  */
-export function useHeaderMore({ onEdit, onDelete }: HeaderMoreActions) {
+export function useHeaderMore({ onEdit, editLabel, editHint, onDelete, deleteLabel, deleteHint }: HeaderMoreActions) {
   const { setMore } = useHeaderTitleState();
   useEffect(() => {
-    setMore({ onEdit, onDelete });
+    setMore({ onEdit, editLabel, editHint, onDelete, deleteLabel, deleteHint });
     return () => setMore({});
-  }, [onEdit, onDelete, setMore]);
+  }, [onEdit, editLabel, editHint, onDelete, deleteLabel, deleteHint, setMore]);
 }
 
 export function usePageTitleScroll(title: string) {

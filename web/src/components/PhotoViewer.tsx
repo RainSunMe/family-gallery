@@ -43,10 +43,12 @@ type Gesture = {
 };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', onSetCover, onTrash }: {
+export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', onSetCover, coverLabel, onTrash }: {
   photos: Photo[]; initialIndex: number; onClose: () => void; guestToken?: string;
   /** Operations the surrounding page allows on the photo currently in view. */
   onSetCover?: (photo: Photo) => void | Promise<void>;
+  /** Overrides the "set as album cover" wording, e.g. for a person portrait. */
+  coverLabel?: string;
   onTrash?: (photo: Photo) => void;
 }) {
   const { t, locale } = useI18n();
@@ -80,7 +82,7 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', on
     window.location.assign(result.url);
   };
   const actions: PhotoAction[] = [{ key: 'download', label: t('photos.download'), icon: Download, onClick: () => { void downloadOriginal(); } }];
-  if (onSetCover) actions.push({ key: 'cover', label: t('grid.setCover'), icon: Images, onClick: () => { void onSetCover(photo); } });
+  if (onSetCover) actions.push({ key: 'cover', label: coverLabel || t('grid.setCover'), icon: Images, onClick: () => { void onSetCover(photo); } });
   if (onTrash) actions.push({ key: 'trash', label: t('photos.trash'), icon: Trash2, onClick: () => onTrash(photo), danger: true });
 
   const closeInfo = useCallback(() => {
