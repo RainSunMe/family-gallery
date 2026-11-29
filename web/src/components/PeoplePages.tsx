@@ -29,6 +29,12 @@ const styles = `
   .person-name{display:block;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .person-count{display:block;font-size:10.5px;color:var(--color-muted);margin-top:3px}
   .person-check{position:absolute;top:8px;right:8px;z-index:2;width:28px;height:28px;display:grid;place-items:center;padding:0;border-radius:999px;border:1px solid #ffffffcc;background:color-mix(in srgb,var(--color-surface) 78%,transparent);backdrop-filter:blur(12px);cursor:pointer;color:var(--color-secondary)}
+  /* A roster of whole photos is unreadable: every card is a room with a person
+     somewhere in it. The server sends the face box, so the image is oversized and
+     offset until that box fills the square. Falls back to plain cover when the
+     box is missing. */
+  .person-crop{position:relative;display:block;width:100%;aspect-ratio:1;overflow:hidden;background:var(--color-soft)}
+  .person-crop img{position:absolute;display:block;max-width:none}
   .person-card.is-selected .person-check{background:var(--color-accent);color:var(--color-canvas);border-color:transparent}
   .people-bar{position:sticky;bottom:18px;z-index:20;display:flex;align-items:center;gap:10px;margin-top:22px;padding:9px 10px 9px 16px;border:1px solid var(--color-line);border-radius:14px;background:color-mix(in srgb,var(--color-surface) 86%,transparent);backdrop-filter:blur(20px) saturate(160%);box-shadow:0 10px 28px -12px #10182830}
   .people-bar span{font-size:12px;color:var(--color-secondary)}
@@ -74,9 +80,7 @@ export function PeoplePage({ onToast }: { onToast: (message: string) => void }) 
             <button type="button" className="person-check" aria-label={t('people.selectHint')} aria-pressed={active}
               onClick={() => toggle(person.id)}>{active ? <Check className="w-3.5 h-3.5" /> : null}</button>
             <button type="button" className="person-open" onClick={() => open(person)}>
-              {person.cover_url
-                ? <img className="person-cover" src={person.cover_url} alt="" loading="lazy" />
-                : <span className="person-placeholder"><Users className="w-7 h-7" /></span>}
+              {person.cover_url ? <PersonCover person={person} /> : <span className="person-placeholder"><Users className="w-7 h-7" /></span>}
               <span className="person-meta">
                 <span className="person-name">{person.label || t('people.unlabeled')}</span>
                 <span className="person-count">{t('people.photoCount', { count: person.photo_count })}</span>
@@ -112,6 +116,36 @@ export function PeoplePage({ onToast }: { onToast: (message: string) => void }) 
       <span>{t('people.renameDescription')}</span>
     </div>}
   </div>;
+}
+
+function PersonCover({ person }: { person: Person }) {
+  const box = parseBBox(person.cover_bbox);
+  if (!box) {
+    return <img className="person-cover" src={person.cover_url} alt="" loading="lazy" />;
+  }
+  // Grow the box a little so the card shows a head rather than a tight crop of
+  // eyes and nose; keep it inside the frame so the offset stays valid.
+  const pad = 0.35;
+  const w = Math.min(1, box.w * (1 + pad * 2));
+  const h = Math.min(1, box.h * (1 + pad * 2));
+  const x = Math.max(0, Math.min(1 - w, box.x - box.w * pad));
+  const y = Math.max(0, Math.min(1 - h, box.y - box.h * pad));
+  // Percentages are relative to the container, so scaling the image by 1/w makes
+  // the box exactly fill it, and the negative offset moves the box to the corner.
+  return <span className="person-crop">
+    <img src={person.cover_url} alt="" loading="lazy"
+      style={{ width: `${100 / w}%`, height: `${100 / h}%`, left: `${(-x / w) * 100}%`, top: `${(-y / h) * 100}%` }} />
+  </span>;
+}
+
+/** "x,y,w,h" as fractions, or null when the value is missing or unusable. */
+function parseBBox(raw?: string): { x: number; y: number; w: number; h: number } | null {
+  if (!raw) return null;
+  const parts = raw.split(',').map(value => Number.parseFloat(value));
+  if (parts.length !== 4 || parts.some(value => !Number.isFinite(value) || value < 0)) return null;
+  const [x, y, w, h] = parts;
+  if (w <= 0 || h <= 0 || x >= 1 || y >= 1) return null;
+  return { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) };
 }
 
 function RenamePerson({ person, onClose, onSaved }: { person: Person; onClose: () => void; onSaved: (message: string) => void }) {

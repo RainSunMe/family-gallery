@@ -25,8 +25,13 @@ type Person struct {
 	Label        string `json:"label"`
 	CoverURL     string `json:"cover_url"`
 	CoverPhotoID string `json:"cover_photo_id"`
-	PhotoCount   int    `json:"photo_count"`
-	UpdatedAt    string `json:"updated_at"`
+	// CoverBBox is the face in the cover photo, as "x,y,w,h" fractions. The
+	// roster shows faces, not whole photos: without it every card is a picture of
+	// a room with a person somewhere in it. Empty means "no box recorded", and
+	// the interface falls back to the plain thumbnail.
+	CoverBBox  string `json:"cover_bbox,omitempty"`
+	PhotoCount int    `json:"photo_count"`
+	UpdatedAt  string `json:"updated_at"`
 }
 
 // personPhotoCount counts distinct photos attributed to this person, including
@@ -42,13 +47,16 @@ const personPhotoCount = `(SELECT COUNT(DISTINCT pp.photo_id) FROM photo_people 
 func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	rows, err := a.db.QueryContext(r.Context(), `SELECT p.id,p.label,p.updated_at,
 	 `+personPhotoCount+`,
-	 COALESCE(NULLIF(p.cover_photo_id,''),
-	   (SELECT pp.photo_id FROM photo_people pp
-	      JOIN people owner ON owner.id=pp.person_id
-	      JOIN photos ph ON ph.id=pp.photo_id
-	      WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
-	        AND pp.state!='rejected' AND ph.deleted_at IS NULL
-	      ORDER BY pp.score DESC, pp.updated_at DESC LIMIT 1),'')
+	 -- The cover and its face box come from one subquery so they always describe
+	 -- the same row. Two separate subqueries could pick different photos and crop
+	 -- the wrong face.
+	 COALESCE((SELECT pp.photo_id || '|' || pp.bbox FROM photo_people pp
+	    JOIN people owner ON owner.id=pp.person_id
+	    JOIN photos ph ON ph.id=pp.photo_id
+	    WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
+	      AND pp.state!='rejected' AND ph.deleted_at IS NULL
+	    ORDER BY (pp.bbox<>'') DESC, pp.score DESC, pp.updated_at DESC LIMIT 1),''),
+	 COALESCE(NULLIF(p.cover_photo_id,''),'')
 	 FROM people p
 	 WHERE p.deleted_at IS NULL AND p.merged_into=''
 	   -- A person that was claimed but never got a photo is a leftover from an
@@ -68,9 +76,18 @@ func (a *API) listPeople(w http.ResponseWriter, r *http.Request) {
 	coverIDs := make([]string, 0)
 	for rows.Next() {
 		var item Person
-		if err := rows.Scan(&item.ID, &item.Label, &item.UpdatedAt, &item.PhotoCount, &item.CoverPhotoID); err != nil {
+		var coverRef, explicitCover string
+		if err := rows.Scan(&item.ID, &item.Label, &item.UpdatedAt, &item.PhotoCount, &coverRef, &explicitCover); err != nil {
 			a.internal(w, err)
 			return
+		}
+		// coverRef is "photo_id|bbox"; the box may legitimately be empty.
+		if photoID, bbox, found := strings.Cut(coverRef, "|"); found {
+			item.CoverPhotoID, item.CoverBBox = photoID, bbox
+		}
+		// An album-style choice made by a person wins over the best-scoring face.
+		if explicitCover != "" {
+			item.CoverPhotoID, item.CoverBBox = explicitCover, ""
 		}
 		items = append(items, item)
 		coverIDs = append(coverIDs, item.CoverPhotoID)

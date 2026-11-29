@@ -16,6 +16,8 @@ export type Photo = {
 };
 export type Person = {
   id: string; label: string; cover_url: string; cover_photo_id: string;
+  /** Face box in the cover photo, "x,y,w,h" as fractions. Absent = show the whole thumbnail. */
+  cover_bbox?: string;
   photo_count: number; updated_at: string;
 };
 export type AnalysisStatus = {
