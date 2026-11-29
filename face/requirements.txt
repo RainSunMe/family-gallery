@@ -1,0 +1,9 @@
+# Pinned on purpose: insightface's API and the ONNX models' preprocessing have
+# both changed across releases, and a silent jump would change every embedding.
+# numpy must stay on 1.x: insightface 0.7.3 is not compatible with numpy 2.
+insightface==0.7.3
+onnxruntime==1.20.1
+opencv-python-headless==4.10.0.84
+fastapi==0.115.5
+uvicorn==0.32.1
+numpy==1.26.4
