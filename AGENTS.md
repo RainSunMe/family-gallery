@@ -11,9 +11,18 @@ for metadata, and **any S3-compatible bucket** for the bytes. There is no accoun
 system — a family passphrase and an admin passphrase, plus a per-browser display
 name used only as a label.
 
-The product is deliberately narrow: no face recognition, no AI search, no mobile
-app, no per-user accounts. Requests that turn it into Immich should be pushed back
-rather than implemented.
+The product is deliberately narrow: no account system, no mobile app, no
+server-side media pipeline. Requests that turn it into Immich should be pushed
+back rather than implemented.
+
+There is one **optional analysis module**, off by default and specified in
+[docs/11-ai-analysis.md](./docs/11-ai-analysis.md): an external worker reads
+1600px previews from the bucket, computes burst grouping, quality ranking,
+tags and face embeddings, and writes small results back through
+`/api/v1/integrations/*`. It is gated by `INTEGRATION_TOKEN` (unset = the routes
+do not exist) and `FACE_ENABLED`. Keep it that way: the module must remain
+removable, must never move image bytes through the application server, and must
+never store embeddings or face pixels in the main database.
 
 ## The one invariant that matters
 
@@ -77,11 +86,22 @@ user explicitly allows it. Never reject silently: a wrong silent skip reads as
 localStorage and are only labels. There is no authenticated identity behind them,
 so do not use them for authorization.
 
+**The analysis module is a projection, not a second source of truth.** Person ids
+and burst group ids are minted by the main server; the worker may only claim them.
+Every AI write carries `origin='ai'` and may only overwrite rows with
+`locked=0`. Human decisions (naming, merges, rejecting a match, choosing a
+better burst frame) live in the main database and are never rolled back by a
+re-run. See `docs/11-ai-analysis.md` before touching any of these tables.
+
 ## Where things live
 
 | Path | Responsibility |
 | --- | --- |
 | `cmd/server` | Entry point, config, graceful shutdown |
+| `cmd/worker` | Optional analysis worker: catalogue polling, burst grouping, results |
+| `internal/analysis` | Pure image maths used by the worker: dHash, quality, grouping, matching |
+| `face/` | Optional Python face service (`FACE_PROVIDER_URL`); no model weights in git |
+| `compose.worker.yaml` | Deployment for the worker + face pair on a second machine |
 | `internal/config` | Every environment variable and production validation |
 | `internal/database` | Schema and migrations |
 | `internal/httpapi` | Routes, auth, albums, invites, shares, uploads, downloads, dedup, trash |
@@ -89,7 +109,7 @@ so do not use them for authorization.
 | `internal/storage` | Generic S3 adapter: signing, multipart, HEAD, Copy, Delete |
 | `web/src/lib` | API client, i18n, hashing, decoding, identity |
 | `web/src/components` | Pages and dialogs |
-| `docs/04..08` | Design notes: dedup, trash, HEIC, EXIF time, release workflow |
+| `docs/04..11` | Design notes: dedup, trash, HEIC, EXIF time, release workflow, analysis module |
 | `docs/01..03` | Historical archive (PRD, pre-Garage design) — not current config |
 
 Design notes explain the trade-offs and the approaches that were rejected. Read

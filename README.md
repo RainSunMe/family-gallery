@@ -60,7 +60,7 @@ right tool depends on what the family actually needs.
 | Database | SQLite, one file | PostgreSQL + Redis | SQLite or MySQL | Postgres + Redis |
 | Media storage | Any S3-compatible bucket (required) | Local filesystem | Local filesystem | Local or S3 |
 | Mobile background backup | No | Yes | No | Yes |
-| Face / object recognition | No | Yes | Yes | No |
+| Face / object recognition | Optional add-on | Yes | Yes | No |
 | End-to-end encryption | No | No | No | Yes |
 | Guest upload without an account | Yes, scoped invite links | Shared links | No | No |
 | Per-photo uploader label | Yes, stored with the photo | Via user accounts | Via user accounts | Via user accounts |
@@ -247,6 +247,41 @@ can restore anything still in it. Restoring a photo whose album was also deleted
 brings the album back too.
 
 See [docs/05-trash.md](./docs/05-trash.md) for the full design.
+
+### Optional analysis worker
+
+Burst selection, tags and face grouping are **off by default**. They are produced
+by a separate worker that reads 1600px previews straight from the bucket and
+writes small results back through a token-authenticated API. Nothing here is
+required to run the album.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `INTEGRATION_TOKEN` | empty | Bearer token for `/api/v1/integrations`. Empty removes the whole surface. |
+| `FACE_ENABLED` | `false` | Show the people views. The API stays available either way. |
+| `ANALYSIS_BATCH` | `200` | Maximum ids one integration call may carry. |
+
+Two rules make the worker disposable: person and burst-group ids are minted by
+this server (a worker may only claim them), and automated writes may only touch
+rows with `origin='ai'` and `locked=0`. Naming, merging, rejecting a match and
+choosing a better burst frame are human decisions, stored here, and are never
+rolled back by a re-run. Face embeddings never enter this database.
+
+The worker itself ships in this repository (`cmd/worker`) and runs as its own
+process, normally on a different machine:
+
+```bash
+go build -o worker ./cmd/worker
+GALLERY_URL=http://gallery:8080 INTEGRATION_TOKEN=… ./worker        # poll
+./worker --once                                                    # one cycle
+```
+
+It reads 1600px previews straight from the bucket. Set `WORKER_SIGN_VIA=internal`
+when it runs inside the same network as the bucket: SigV4 signs the Host header,
+so the album has to sign for the private endpoint rather than the worker
+rewriting a public URL.
+
+See [docs/11-ai-analysis.md](./docs/11-ai-analysis.md) for the full design.
 
 #### Unfinished uploads
 

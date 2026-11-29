@@ -56,12 +56,20 @@ jobs:
   image:
     name: Docker image builds
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # A broken worker image would only be discovered at deploy time on the
+        # analysis machine, which is exactly the machine that is hardest to
+        # reach. Build both here on every push.
+        dockerfile: [Dockerfile, Dockerfile.worker]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.dockerfile }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.dockerfile }}

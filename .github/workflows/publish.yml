@@ -16,9 +16,26 @@ permissions:
 env:
   IMAGE: ghcr.io/${{ github.repository }}
 
+# Two images are published from one tag: the album itself and the optional
+# analysis worker (docs/11-ai-analysis.md). They deploy to different machines
+# and must be upgradable independently, so they cannot share one tag namespace.
 jobs:
   publish:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: app
+            dockerfile: Dockerfile
+            suffix: ""
+            title: Family Gallery
+            description: Self-hosted private family photo album
+          - name: worker
+            dockerfile: Dockerfile.worker
+            suffix: "-worker"
+            title: Family Gallery analysis worker
+            description: Optional image analysis worker for Family Gallery
     steps:
       - uses: actions/checkout@v7
 
@@ -36,7 +53,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.IMAGE }}
+          images: ghcr.io/${{ github.repository }}${{ matrix.suffix }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -46,25 +63,26 @@ jobs:
             type=raw,value=${{ github.ref_name }},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
           labels: |
-            org.opencontainers.image.title=Family Gallery
-            org.opencontainers.image.description=Self-hosted private family photo album
+            org.opencontainers.image.title=${{ matrix.title }}
+            org.opencontainers.image.description=${{ matrix.description }}
             org.opencontainers.image.licenses=MIT
 
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: Build summary
         run: |
           {
-            echo "## Published image"
+            echo "## Published ${{ matrix.name }} image"
             echo
             echo '```'
             echo "${{ steps.meta.outputs.tags }}"

@@ -14,6 +14,8 @@
    - [`07-exif-time.md`](./07-exif-time.md)：EXIF 拍摄时间的解析与校验。
    - [`09-upload-queue.md`](./09-upload-queue.md)：批量上传队列、断点续传、目录句柄与 PWA。
    - [`10-share-and-invite.md`](./10-share-and-invite.md)：只读分享与家庭邀请链接的权限模型。
+   - [`11-ai-analysis.md`](./11-ai-analysis.md)：可选分析模块（连拍选优 / 人脸 / 标签）
+     的集成接口、主库与 worker 的数据划分、合并语义与冷启动。
 4. [`screenshots/`](./screenshots/)：README 使用的截图素材与规格说明。
 
 ## 历史档案（迁移前，仅供追溯）
@@ -32,7 +34,8 @@
 ## 当前基线
 
 - 单家庭共享空间，无个人账号体系；共享口令与管理口令分离。
-- 只读分享与照片收集是两种独立、受限的访客权限。
+- 只读分享与家庭邀请链接是两种独立、受限的访客权限。
+- 可选分析模块默认关闭：未设置 `INTEGRATION_TOKEN` 时，主库新表为空且不参与任何查询。
 - 图片与 ZIP 下载不经过应用服务器向浏览器中转。
 - Go 单体 API + SQLite + 内置限量 worker。
 - Vite + React + TypeScript + Tailwind CSS。
