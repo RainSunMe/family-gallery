@@ -43,6 +43,15 @@ import (
 // so 480 covers a 2x screen with room for the detail page's larger header.
 const portraitSize = 480
 
+// portraitRenderVersion is bumped whenever the crop, the scale or the encoder
+// changes. The portraits are served `immutable` for a year, so without this a
+// browser that already has an image would keep it even after the server starts
+// producing a better one — which is exactly how a blank render stayed on screen
+// after it had been fixed. It is part of the URL and of the cache name, so a
+// bump invalidates everything while a cover change still invalidates one person.
+// It is a variable only so the test can prove the invalidation works.
+var portraitRenderVersion = "2"
+
 // portraitPadding is how much of the face box's longest side is added around it.
 // A face box alone is a tight passport crop; a little shoulders and hair makes
 // the card read as a portrait. 1.6 is the smallest factor that still recognises
@@ -58,8 +67,12 @@ var portraitDecodes = make(chan struct{}, 2)
 // is derived from the cover itself, so changing the cover also changes the URL
 // and the year-long browser cache cannot serve the previous portrait.
 func portraitURL(personID, photoID, bbox string) string {
-	sum := sha256.Sum256([]byte(photoID + "|" + bbox))
-	return "/api/v1/people/" + personID + "/portrait?c=" + hex.EncodeToString(sum[:6])
+	return "/api/v1/people/" + personID + "/portrait?c=" + portraitToken(photoID, bbox)[:12]
+}
+
+func portraitToken(photoID, bbox string) string {
+	sum := sha256.Sum256([]byte(portraitRenderVersion + "|" + photoID + "|" + bbox))
+	return hex.EncodeToString(sum[:])
 }
 
 func (a *API) personPortrait(w http.ResponseWriter, r *http.Request) {
@@ -116,8 +129,7 @@ func writePortrait(w http.ResponseWriter, r *http.Request, data []byte, cachePat
 }
 
 func portraitCacheName(photoID, bbox string) string {
-	sum := sha256.Sum256([]byte(photoID + "|" + bbox))
-	return hex.EncodeToString(sum[:16]) + ".jpg"
+	return portraitToken(photoID, bbox)[:16] + ".jpg"
 }
 
 // portraitDir keeps the cache beside the database, which is the one directory

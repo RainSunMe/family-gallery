@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -89,6 +91,33 @@ func TestPortraitURLTracksTheCover(t *testing.T) {
 	}
 	if other := portraitURL("pe1", "ph2", "0.1,0.1,0.2,0.2"); other == first {
 		t.Fatalf("a different cover must produce a different url")
+	}
+}
+
+// Serving portraits as immutable for a year means a change in how they are
+// rendered is invisible to any browser that already has one. That is not
+// theoretical: a blank render stayed on screen after the bug was fixed. The
+// render version must therefore be part of both the URL and the cache name.
+func TestPortraitCacheNameTracksTheRenderVersion(t *testing.T) {
+	name := portraitCacheName("ph1", "0.1,0.1,0.2,0.2")
+	if !strings.HasSuffix(name, ".jpg") {
+		t.Fatalf("cache name %q should be a jpg", name)
+	}
+	token := portraitToken("ph1", "0.1,0.1,0.2,0.2")
+	if !strings.HasPrefix(name, token[:16]) {
+		t.Fatalf("cache name %q must derive from the token, got %q", name, token)
+	}
+	// The version is what makes a bump invalidate everything, so it must not be
+	// possible to reach the same token with a different version.
+	before := portraitToken("ph1", "0.1,0.1,0.2,0.2")
+	original := portraitRenderVersion
+	defer func() { portraitRenderVersion = original }()
+	portraitRenderVersion = "999"
+	if after := portraitToken("ph1", "0.1,0.1,0.2,0.2"); after == before {
+		t.Fatalf("bumping the render version left the token unchanged")
+	}
+	if _, err := strconv.Atoi(original); err != nil {
+		t.Fatalf("the render version should be an integer, got %q", original)
 	}
 }
 

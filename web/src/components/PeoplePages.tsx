@@ -24,7 +24,6 @@ const styles = `
   .person-card:hover{border-color:var(--color-muted)}
   .person-card.is-selected{border-color:var(--color-accent);box-shadow:0 0 0 2px var(--color-accent-soft)}
   .person-open{display:block;width:100%;padding:0;border:0;background:none;text-align:left;cursor:pointer;color:inherit;font:inherit}
-  .person-cover{display:block;width:100%;aspect-ratio:1;object-fit:cover;background:var(--color-soft)}
   .person-placeholder{display:grid;place-items:center;width:100%;aspect-ratio:1;background:var(--color-soft);color:var(--color-muted)}
   .person-meta{display:block;padding:9px 11px 11px}
   .person-name{display:block;font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
