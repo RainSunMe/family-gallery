@@ -1,12 +1,13 @@
+import { useEffect } from 'react';
 import type { ComponentType } from 'react';
 
 /**
  * One entry in the bottom action bar.
  *
- * The bar is icon-over-label rather than a row of text buttons because these
- * actions are used one-handed on a phone: a 20px glyph with a word under it is
- * readable at a glance and has a hit target tall enough for a thumb, while a
- * row of text pills has to shrink the words to fit three of them.
+ * The bar is icon-only: it replaces the phone's bottom navigation, so it has to
+ * fit the same 54px pill the dock occupies. A word under each glyph would
+double its height and push it over the thumb zone. `label` is therefore not
+ * decoration — it is the accessible name and the hover tooltip on desktop.
  */
 export type PhotoAction = {
   key: string;
@@ -25,19 +26,29 @@ export type PhotoAction = {
  * used scroll (the grid is long, the viewer is full-screen), and a bar in the
  * flow would either scroll away or need a spacer at the end of every list.
  *
+ * On a phone it takes the dock's exact position and the dock steps aside — one
+ * bottom bar at a time. That handover is expressed as a document attribute
+ * rather than a prop because the dock lives in the shell and the bar is rendered
+ * by whichever page is selecting; a stylesheet cannot see React state.
+ *
  * `variant="dark"` is for the viewer, whose whole surface is dark; the light one
  * follows the theme like the rest of the app.
  */
-export function PhotoActionBar({ actions, variant = 'light', overlay = false, dockVisible = false }: {
+export function PhotoActionBar({ actions, variant = 'light', overlay = false }: {
   actions: PhotoAction[];
   variant?: 'light' | 'dark';
   /** Rendered inside the photo viewer, which owns the whole screen. */
   overlay?: boolean;
-  /** The mobile dock is on screen underneath, so the bar has to clear it. */
-  dockVisible?: boolean;
 }) {
+  // While the bar is mounted the dock hides (see index.css). The attribute is
+  // removed on unmount, so leaving selection mode always brings the dock back.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.photoActions = '';
+    return () => { delete root.dataset.photoActions; };
+  }, []);
   if (!actions.length) return null;
-  const modifiers = [variant === 'dark' ? 'is-dark' : '', overlay ? 'is-overlay' : '', dockVisible ? 'has-dock' : ''].filter(Boolean).join(' ');
+  const modifiers = [variant === 'dark' ? 'is-dark' : '', overlay ? 'is-overlay' : ''].filter(Boolean).join(' ');
   return <div className={`photo-actions ${modifiers}`} role="toolbar">
     {actions.map(action => <button
       key={action.key}
@@ -45,9 +56,10 @@ export function PhotoActionBar({ actions, variant = 'light', overlay = false, do
       className={action.danger ? 'danger' : undefined}
       onClick={action.onClick}
       disabled={action.disabled}
+      aria-label={action.label}
+      title={action.label}
     >
       <action.icon className="icon" />
-      <span>{action.label}</span>
     </button>)}
   </div>;
 }
