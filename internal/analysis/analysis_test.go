@@ -163,6 +163,38 @@ func TestMergeKeepsVectorUnitLength(t *testing.T) {
 	}
 }
 
+// The middle band must not be treated as a match. Merging it drags the centroid
+// toward every marginal face, the centroid widens, and the next marginal face
+// matches more easily — which is how one "person" ended up holding 377 photos in
+// production.
+func TestMarginalSimilarityIsNotConfident(t *testing.T) {
+	person := Centroid{PersonID: "p1", Vector: []float32{1, 0}, Count: 5}
+	// Unit vector whose dot product with [1,0] is ~0.35: above the floor, well
+	// below the confident threshold.
+	match, ok := Classify(Normalize([]float32{0.35, 0.94}), []Centroid{person})
+	if !ok {
+		t.Fatalf("expected a candidate")
+	}
+	if match.Similarity < LowSimilarity || match.Similarity >= HighSimilarity {
+		t.Fatalf("similarity %.3f should land in the middle band", match.Similarity)
+	}
+	confident := match.Similarity >= HighSimilarity && !match.Ambiguous
+	if confident {
+		t.Fatalf("a middle-band match must not be allowed to move the centroid")
+	}
+}
+
+func TestConfidentMatchCanMoveTheCentroid(t *testing.T) {
+	person := Centroid{PersonID: "p1", Vector: []float32{1, 0}, Count: 5}
+	match, ok := Classify(Normalize([]float32{0.8, 0.6}), []Centroid{person})
+	if !ok {
+		t.Fatalf("expected a candidate")
+	}
+	if match.Similarity < HighSimilarity || match.Ambiguous {
+		t.Fatalf("similarity %.3f should be a confident match", match.Similarity)
+	}
+}
+
 func TestBoxString(t *testing.T) {
 	if got := (Box{X: 0.125, Y: 0.5, W: 0.25, H: 1}).String(); got != "0.125,0.5,0.25,1" {
 		t.Fatalf("box string = %q", got)

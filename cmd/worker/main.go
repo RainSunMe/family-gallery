@@ -432,12 +432,20 @@ func (r *runner) syncPeople(ctx context.Context) error {
 		return err
 	}
 	visible := map[string]bool{}
+	// A name is the user saying "this person exists". Their unconfirmed rows are
+	// then worth rebuilding a centroid from; an unnamed cluster is still the
+	// machine's own guess, and seeding from it would re-import whatever that guess
+	// got wrong.
+	named := map[string]bool{}
 	for _, person := range people.Items {
 		if person.DeletedAt != "" || person.MergedInto != "" {
 			delete(r.state.Centroids, person.ID)
 			continue
 		}
 		visible[person.ID] = true
+		if strings.TrimSpace(person.Label) != "" {
+			named[person.ID] = true
+		}
 	}
 	for id := range r.state.Centroids {
 		if !visible[id] {
@@ -468,10 +476,17 @@ func (r *runner) syncPeople(ctx context.Context) error {
 			if link.Locked {
 				r.state.Locked[key] = true
 			}
-			// The server holds membership but not embeddings. Recording the pair
-			// lets the next pass seed that person's centroid from this photo, so a
-			// rebuilt worker reuses existing people instead of creating duplicates.
-			r.links[link.PhotoID] = append(r.links[link.PhotoID], link.PersonID)
+			// Seeding rules, in order of what the server can vouch for:
+			//   confirmed / locked — a person's explicit assertion, always used;
+			//   suggested on a *named* person — the user accepted that this
+			//     person exists, so their unconfirmed rows are the best material
+			//     available for a rebuild, and refusing them would make a named
+			//     person lose their centroid entirely;
+			//   suggested on an unnamed person — the machine's own guess, which a
+			//     rebuild must not inherit.
+			if link.State == "confirmed" || link.Locked || named[link.PersonID] {
+				r.links[link.PhotoID] = append(r.links[link.PhotoID], link.PersonID)
+			}
 		}
 		if links.NextCursor == "" {
 			break

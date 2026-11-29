@@ -211,9 +211,20 @@ func (r *runner) assign(photo apiPhoto, face analysis.Face, vector []float32) {
 		if r.state.Rejected[photo.ID+"|"+match.PersonID] || r.state.Locked[photo.ID+"|"+match.PersonID] {
 			return
 		}
-		centroid := r.state.Centroids[match.PersonID]
-		centroid.PersonID = match.PersonID
-		r.state.Centroids[match.PersonID] = analysis.Merge(centroid, vector, 200)
+		// Only a confident, unambiguous match is allowed to move the centroid.
+		//
+		// Merging on LowSimilarity (0.30) was the bug that produced a single
+		// "person" holding 377 photos: every marginal face dragged the average
+		// toward itself, the centroid widened, and the next marginal face matched
+		// it more easily, so the cluster grew without bound. The middle band is a
+		// question for a human, and until it is answered the answer must not
+		// change the question.
+		confident := match.Similarity >= analysis.HighSimilarity && !match.Ambiguous
+		if confident {
+			centroid := r.state.Centroids[match.PersonID]
+			centroid.PersonID = match.PersonID
+			r.state.Centroids[match.PersonID] = analysis.Merge(centroid, vector, 200)
+		}
 		r.faces = append(r.faces, peopleEntry{
 			PhotoID: photo.ID, PersonID: match.PersonID, Score: match.Similarity,
 			BBox: face.Box.String(), State: "suggested",
