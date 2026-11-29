@@ -207,6 +207,12 @@ select.field option{background:var(--color-surface);color:var(--color-ink);paddi
 .dialog-title{font-size:var(--text-dialog);font-weight:600;line-height:1.5;letter-spacing:-.5px;margin:0}
 .dialog-description{font-size:var(--text-secondary);color:var(--color-muted);line-height:1.85;margin-top:6px}
 .dialog-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:24px}
+/* Every panel already has a way out: the X on a wide screen, the grip, a tap
+   outside and Escape on a phone. A second "cancel" button beside the real action
+   was one more thing to read and one more chance to tap the wrong side of a 44px
+   row, so the remaining action takes the whole width instead. */
+.dialog-actions .btn-secondary{display:none}
+.dialog-actions .btn{flex:1}
 .dialog-close{width:44px;height:44px;margin:-6px -6px 0 0;border-radius:50%;outline:none}
 .dialog-grip{display:none}
 @media(max-width:700px){.dialog-close{display:none!important}}
@@ -309,12 +315,6 @@ select.field option{background:var(--color-surface);color:var(--color-ink);paddi
  .dialog-handle{display:block;width:36px;height:4px;margin:0 auto;border-radius:9px;background:var(--color-line)}
  .dialog-grip:hover .dialog-handle{background:var(--color-muted)}
  .dialog-actions .btn{min-height:44px}
- /* On a drawer the "cancel" button is redundant: the grip, a tap outside and
-    Escape all close it, and the two buttons shared a 44px row that the primary
-    action needed more. Hiding it also removes the chance of tapping the safe
-    option by muscle memory when the other one was meant. */
- .dialog-actions .btn-secondary{display:none}
- .dialog-actions .btn{flex:1}
  .dialog-close{margin-top:-8px}
  .toast{left:50%;bottom:96px;font-size:12px;min-width:220px;justify-content:center}
 }

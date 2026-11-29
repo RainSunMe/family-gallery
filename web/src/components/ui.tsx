@@ -109,13 +109,12 @@ export function Loading({ rows = 3 }: { rows?: number }) {
  * trapping, Escape and the mobile drag-to-close behaviour all behave the same
  * as every other panel in the app.
  */
-export function ConfirmDialog({ title, description, confirmLabel, cancelLabel, danger = false, busy = false, onConfirm, onClose }: {
-  title: string; description?: string; confirmLabel: string; cancelLabel: string;
+export function ConfirmDialog({ title, description, confirmLabel, danger = false, busy = false, onConfirm, onClose }: {
+  title: string; description?: string; confirmLabel: string;
   danger?: boolean; busy?: boolean; onConfirm: () => void; onClose: () => void;
 }) {
   return <Dialog title={title} description={description} onClose={() => { if (!busy) onClose(); }}>
     <div className="dialog-actions">
-      <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>{cancelLabel}</button>
       <button type="button" className={danger ? 'btn btn-danger' : 'btn btn-primary'} onClick={onConfirm} disabled={busy}>
         {busy && <LoaderCircle className="icon animate-spin" />}{confirmLabel}
       </button>

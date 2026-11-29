@@ -139,7 +139,6 @@ export function FamilyApp() {
       title={t('trash.confirmTitle')}
       description={pendingTrash.length > 1 ? t('trash.confirmTextMany', { count: pendingTrash.length }) : t('trash.confirmText')}
       confirmLabel={t('trash.confirmMove')}
-      cancelLabel={t('common.cancel')}
       danger
       busy={trashing}
       onConfirm={() => moveToTrash(pendingTrash)}

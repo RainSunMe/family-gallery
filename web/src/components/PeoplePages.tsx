@@ -259,10 +259,11 @@ function RenamePerson({ person, others, onClose, onSaved }: {
     {person.cover_photo_id && mode === 'new' && <button className="btn btn-secondary w-full mt-3" onClick={() => void resetCover()} disabled={busy}>
       {t('people.coverAuto')}
     </button>}
-    <div className="dialog-actions">
-      <button className="btn btn-secondary" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
-      {mode === 'new' && <button className="btn btn-primary" onClick={() => void save()} disabled={busy || !label.trim()}>{busy ? t('common.saving') : t('common.save')}</button>}
-    </div>
+    {/* Existing mode has no confirm: picking a name in the list *is* the action,
+        so a button beside it would only offer a way to leave. */}
+    {mode === 'new' && <div className="dialog-actions">
+      <button className="btn btn-primary" onClick={() => void save()} disabled={busy || !label.trim()}>{busy ? t('common.saving') : t('common.save')}</button>
+    </div>}
   </Dialog>;
 }
 
@@ -380,7 +381,6 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
 
     {confirming && person && <Dialog title={t('people.markTitle')} description={t('people.markDescription')} onClose={() => { if (!marking) setConfirming(false); }}>
       <div className="dialog-actions">
-        <button className="btn btn-secondary" onClick={() => setConfirming(false)} disabled={marking}>{t('common.cancel')}</button>
         <button className="btn btn-primary" disabled={marking} onClick={() => void markAsStranger()}>{marking ? t('common.saving') : t('people.markTitle')}</button>
       </div>
     </Dialog>}
