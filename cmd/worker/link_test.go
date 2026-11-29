@@ -62,3 +62,24 @@ func TestDedupeFacesKeepsTheBestCover(t *testing.T) {
 		t.Fatalf("output order changed: %v", order)
 	}
 }
+
+// An upgrade must not resume from a cursor the previous analyzer drew: the
+// photographs behind it have never been measured by the new one. This produced a
+// silent no-op — the version was bumped, nothing was re-measured, and the new
+// columns stayed empty with no error anywhere.
+func TestCatalogStartRefusesAForeignCursor(t *testing.T) {
+	if got := catalogStart("c1", "v2", "v3", 2342); got != "" {
+		t.Fatalf("started at %q, want a full re-read", got)
+	}
+	if got := catalogStart("c1", "v3", "v3", 2342); got != "c1" {
+		t.Fatalf("started at %q, want the stored cursor", got)
+	}
+	// A wiped state re-reads everything even for the same analyzer.
+	if got := catalogStart("c1", "v3", "v3", 0); got != "" {
+		t.Fatalf("started at %q with no frames, want a full re-read", got)
+	}
+	// State written before cursor_version existed.
+	if got := catalogStart("c1", "", "v3", 10); got != "" {
+		t.Fatalf("started at %q with an unversioned cursor", got)
+	}
+}

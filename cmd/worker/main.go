@@ -217,11 +217,17 @@ type apiLink struct {
 // ---- persisted state ----
 
 type state struct {
-	Cursor    string                       `json:"cursor"`
-	Frames    map[string]analysis.Frame    `json:"frames"`
-	Versions  map[string]string            `json:"versions"`
-	Centroids map[string]analysis.Centroid `json:"centroids"`
-	Groups    map[string][]string          `json:"groups"`
+	Cursor string `json:"cursor"`
+	// CursorVersion is the analyzer that drew that cursor. A cursor is only
+	// meaningful for the version that produced it: after an upgrade the
+	// photographs behind it have never been measured by the new analyzer, and a
+	// run that resumed from it would silently skip the whole library and report
+	// nothing, with no error to show that nothing happened.
+	CursorVersion string                       `json:"cursor_version"`
+	Frames        map[string]analysis.Frame    `json:"frames"`
+	Versions      map[string]string            `json:"versions"`
+	Centroids     map[string]analysis.Centroid `json:"centroids"`
+	Groups        map[string][]string          `json:"groups"`
 	// Rejected remembers pairs a human said no to, so a rebuild does not ask the
 	// same question again.
 	Rejected map[string]bool `json:"rejected"`
@@ -513,13 +519,11 @@ func (r *runner) syncPeople(ctx context.Context) error {
 }
 
 // fetchCatalog walks the created_at cursor. The cursor is only trusted after a
-// complete run: if the local state was wiped, everything is re-read, because
-// grouping needs the whole album, not just the new frames.
+// complete run by the same analyzer: if the local state was wiped or the analyzer
+// changed, everything is re-read, because grouping needs the whole album and a
+// new analyzer has to see every photograph at least once.
 func (r *runner) fetchCatalog(ctx context.Context) ([]apiPhoto, error) {
-	cursor := r.state.Cursor
-	if len(r.state.Frames) == 0 {
-		cursor = ""
-	}
+	cursor := catalogStart(r.state.Cursor, r.state.CursorVersion, r.cfg.AnalyzerVersion, len(r.state.Frames))
 	collected := make([]apiPhoto, 0, 256)
 	for page := 0; page < 2000; page++ {
 		path := fmt.Sprintf("/api/v1/integrations/photos?limit=%d", r.cfg.Batch*5)
@@ -535,13 +539,26 @@ func (r *runner) fetchCatalog(ctx context.Context) ([]apiPhoto, error) {
 		}
 		collected = append(collected, result.Items...)
 		if result.NextCursor == "" {
+			// The walk reached the end, so this cursor is now the whole library as
+			// far as this analyzer is concerned.
 			r.state.Cursor = cursor
+			r.state.CursorVersion = r.cfg.AnalyzerVersion
 			return collected, nil
 		}
 		cursor = result.NextCursor
-		r.state.Cursor = cursor
 	}
+	// The loop hit its page cap, so the walk did not finish. The stored cursor
+	// stays where the last complete run left it.
 	return collected, nil
+}
+
+// catalogStart decides where a walk begins. An empty result means "read the whole
+// library".
+func catalogStart(cursor, cursorVersion, analyzerVersion string, frames int) string {
+	if frames == 0 || cursorVersion != analyzerVersion {
+		return ""
+	}
+	return cursor
 }
 
 func (r *runner) pending(photos []apiPhoto) []apiPhoto {
