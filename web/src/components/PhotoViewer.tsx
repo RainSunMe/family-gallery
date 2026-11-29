@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Images, Info, LoaderCircle, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Images, Info, LoaderCircle, Trash2, UserRoundCheck, UserX, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { Photo } from '../lib/api';
 import { signPhoto } from '../lib/api';
@@ -43,13 +43,20 @@ type Gesture = {
 };
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
-export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', onSetCover, coverLabel, onTrash }: {
+export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', onSetCover, coverLabel, onTrash, onNotThisPerson, onMoveToPerson }: {
   photos: Photo[]; initialIndex: number; onClose: () => void; guestToken?: string;
   /** Operations the surrounding page allows on the photo currently in view. */
   onSetCover?: (photo: Photo) => void | Promise<void>;
   /** Overrides the "set as album cover" wording, e.g. for a person portrait. */
   coverLabel?: string;
   onTrash?: (photo: Photo) => void;
+  /**
+   * Correcting a face cluster. The viewer is where a phone user actually looks at
+   * a face before deciding, so the two answers belong here rather than only in a
+   * context menu that a touch screen cannot open.
+   */
+  onNotThisPerson?: (photo: Photo) => void | Promise<void>;
+  onMoveToPerson?: (photo: Photo) => void;
 }) {
   const { t, locale } = useI18n();
   const [index, setIndex] = useState(initialIndex);
@@ -83,6 +90,8 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', on
   };
   const actions: PhotoAction[] = [{ key: 'download', label: t('photos.download'), icon: Download, onClick: () => { void downloadOriginal(); } }];
   if (onSetCover) actions.push({ key: 'cover', label: coverLabel || t('grid.setCover'), icon: Images, onClick: () => { void onSetCover(photo); } });
+  if (onNotThisPerson) actions.push({ key: 'not-person', label: t('grid.notThisPerson'), icon: UserX, onClick: () => { void onNotThisPerson(photo); } });
+  if (onMoveToPerson) actions.push({ key: 'move-person', label: t('grid.moveToPerson'), icon: UserRoundCheck, onClick: () => onMoveToPerson(photo) });
   if (onTrash) actions.push({ key: 'trash', label: t('photos.trash'), icon: Trash2, onClick: () => onTrash(photo), danger: true });
 
   const closeInfo = useCallback(() => {

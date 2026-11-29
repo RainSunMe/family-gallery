@@ -355,6 +355,9 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
   const rejectPhoto = async (photo: Photo) => {
     try {
       await setPersonLinkState(personID, photo.id, 'rejected');
+      // The photo is no longer this person's, so leaving the viewer open would
+      // show a picture that has just been removed from the set behind it.
+      setViewer(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['person-photos', personID] }),
         queryClient.invalidateQueries({ queryKey: ['person-links', personID] }),
@@ -367,6 +370,7 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
   const movePhoto = async (photo: Photo, to: string) => {
     try {
       await movePersonPhoto(personID, photo.id, to);
+      setViewer(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['person-photos', personID] }),
         queryClient.invalidateQueries({ queryKey: ['person-links', personID] }),
@@ -403,6 +407,7 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
         onSelect={() => { }} onStartSelection={() => { }} onOpen={index => setViewer(index)}
         onSetCover={useAsCover} coverLabel={t('people.setCover')}
         uncertain={uncertain}
+        longPressOpensMenu
         onNotThisPerson={rejectPhoto}
         onMoveToPerson={photo => setMovingPhoto(photo)} />}
     <div ref={moreRef} />
@@ -448,6 +453,10 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
         action bar. A hand-rolled lightbox lost zoom, swipe and keyboard, and the
         two looked subtly different for no reason. */}
     {viewer !== null && <PhotoViewer photos={photos} initialIndex={viewer} onClose={() => setViewer(null)}
-      onSetCover={useAsCover} coverLabel={t('people.setCover')} />}
+      onSetCover={useAsCover} coverLabel={t('people.setCover')}
+      onNotThisPerson={rejectPhoto}
+      // The picker is its own panel, so the viewer steps aside first: two stacked
+      // modals fight over the scroll lock and the back gesture.
+      onMoveToPerson={photo => { setViewer(null); setMovingPhoto(photo); }} />}
   </div>;
 }

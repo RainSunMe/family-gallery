@@ -17,7 +17,7 @@ const burstStyles = `
   .photo-unsure{position:absolute;left:6px;bottom:6px;z-index:2;padding:2px 6px;border-radius:999px;font-size:10px;line-height:1.6;background:rgba(255,255,255,.86);color:#7c5a1e;border:1px solid #ffffffcc;backdrop-filter:blur(8px)}
 `;
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest, onNotThisPerson, onMoveToPerson, uncertain }: {
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest, onNotThisPerson, onMoveToPerson, uncertain, longPressOpensMenu }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
   onSelect: (id: string) => void;
   /** Select or clear a whole day at once. */
@@ -35,6 +35,13 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   onMoveToPerson?: (photo: Photo) => void | Promise<void>;
   /** Photos the matcher was unsure about, marked so they are easy to find. */
   uncertain?: Set<string>;
+  /**
+   * Where a long press should lead. On a page that has no bulk selection to
+   * start, the gesture is better spent opening the actions: on a phone there is
+   * no right button, so without this the menu is unreachable no matter what is
+   * in it.
+   */
+  longPressOpensMenu?: boolean;
 }) {
   const t = useT();
   const [context, setContext] = useState<{ x: number; y: number; index: number } | null>(null);
@@ -85,12 +92,19 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
         if (event.pointerType === 'mouse') return;
         longPress.current.fired = false;
         longPress.current.x = event.clientX; longPress.current.y = event.clientY;
-        longPress.current.timer = setTimeout(() => { longPress.current.fired = true; if (navigator.vibrate) navigator.vibrate(20); onStartSelection(photo.id); }, 480);
+        longPress.current.timer = setTimeout(() => {
+          longPress.current.fired = true;
+          if (navigator.vibrate) navigator.vibrate(20);
+          // A phone has no right button, so the actions menu has to be reachable
+          // from the one gesture that is free on a thumbnail.
+          if (longPressOpensMenu) openContext(event.clientX, event.clientY, index);
+          else onStartSelection(photo.id);
+        }, 480);
       }}
       onPointerMove={event => { if (Math.hypot(event.clientX - longPress.current.x, event.clientY - longPress.current.y) > 10) clearTimeout(longPress.current.timer); }}
       onPointerUp={() => clearTimeout(longPress.current.timer)}
       onPointerCancel={() => clearTimeout(longPress.current.timer)}
-      aria-label={t('grid.ariaPhoto', { action: selecting ? t('grid.actionSelect') : t('grid.actionView'), name: photo.name })}
+      aria-label={t(longPressOpensMenu ? 'grid.ariaPhotoMenu' : 'grid.ariaPhoto', { action: selecting ? t('grid.actionSelect') : t('grid.actionView'), name: photo.name })}
       aria-pressed={selecting ? selected.has(photo.id) : undefined}>
       {urls[photo.id] ? <img src={urls[photo.id]} alt={photo.name} loading="lazy" draggable={false} /> : <span className="photo-fallback"><ImageOff className="icon" /></span>}
       {photo.mime.startsWith('video/') && <span className="photo-video-badge" aria-hidden="true"><Play className="icon" fill="currentColor" /></span>}
@@ -107,7 +121,10 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
     </button>)}</div>
   </section>; })}
   {context && contextPhoto && <div className="photo-context" role="menu" style={{ left: context.x, top: context.y }} onPointerDown={event => event.stopPropagation()}>
-    <button role="menuitem" autoFocus onClick={() => { onStartSelection(contextPhoto.id); setContext(null); }}><CheckSquare2 className="icon" />{t('grid.multiSelect')}</button>
+    {/* Bulk selection is offered only where a bulk action exists. On a person's
+        page the long press opens this menu instead, so an entry that starts
+        selecting would lead somewhere the page cannot take it. */}
+    {!longPressOpensMenu && <button role="menuitem" autoFocus onClick={() => { onStartSelection(contextPhoto.id); setContext(null); }}><CheckSquare2 className="icon" />{t('grid.multiSelect')}</button>}
     <button role="menuitem" onClick={() => { onOpen(context.index); setContext(null); }}><ImageIcon className="icon" />{t('grid.viewPhoto')}</button>
     {onSetBurstBest && (contextPhoto.burst_size || 0) > 1 && !contextPhoto.burst_best && <button role="menuitem" onClick={() => { void onSetBurstBest(contextPhoto); setContext(null); }}><Star className="icon" />{t('grid.setBurstBest')}</button>}
     {onSetCover && <button role="menuitem" onClick={() => { void onSetCover(contextPhoto); setContext(null); }}><ImageIcon className="icon" />{coverLabel || t('grid.setCover')}</button>}
