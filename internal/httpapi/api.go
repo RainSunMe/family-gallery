@@ -383,7 +383,14 @@ func (a *API) internal(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", i18n.T(i18n.EN, "internal_error"))
 }
 func decodeJSON(w http.ResponseWriter, r *http.Request, output any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	return decodeJSONLimit(w, r, output, 1<<20)
+}
+
+// decodeJSONLimit is decodeJSON with an explicit body cap. The integration
+// results endpoint needs far more than the 1 MiB a browser call is allowed: one
+// first-run batch reports every photo it measured.
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, output any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(output); err != nil {

@@ -26,6 +26,16 @@ import (
 
 var errInvalidNumber = errors.New("invalid number")
 
+const (
+	// maxResultsItems caps one results batch. It is deliberately far above
+	// ANALYSIS_BATCH: a first run reports every photo it measured, and refusing
+	// that with an ambiguous 400 turns into a retry loop the worker cannot escape.
+	maxResultsItems = 50000
+	// maxResultsBytes must hold that many rows. The generic 1 MiB body limit is
+	// sized for browser calls, not for a worker's batch.
+	maxResultsBytes = 32 << 20
+)
+
 func (a *API) integrationRoutes(r chi.Router) {
 	r.Route("/api/v1/integrations", func(r chi.Router) {
 		r.Use(a.integrationAuth)
@@ -345,7 +355,7 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 			State    string  `json:"state"`
 		} `json:"people"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !decodeJSONLimit(w, r, &input, maxResultsBytes) {
 		return
 	}
 	version := strings.TrimSpace(input.Version)
@@ -354,8 +364,16 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	total := len(input.Analysis) + len(input.Tags) + len(input.Bursts) + len(input.People)
-	if total == 0 || total > a.cfg.AnalysisBatch*8 {
+	if total == 0 {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+		return
+	}
+	// ANALYSIS_BATCH bounds how many ids one sign-read call may carry; it is not
+	// a sensible limit for rows. Tying the two together meant a first run over
+	// 2327 photos was rejected with a generic INVALID_REQUEST, and the worker, not
+	// knowing which limit it broke, retried the same oversized payload forever.
+	if total > maxResultsItems {
+		writeError(w, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", T(r)("payload_too_large"))
 		return
 	}
 	if held, ok := a.leaseHolder(r); ok && input.Owner != "" && input.Owner != held {
@@ -479,6 +497,18 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 	// "1/7" badge with nothing behind it.
 	if _, err := tx.ExecContext(r.Context(),
 		`DELETE FROM burst_groups WHERE NOT EXISTS (SELECT 1 FROM photo_burst pb WHERE pb.group_id=burst_groups.id)`); err != nil {
+		a.internal(w, err)
+		return
+	}
+	// A worker claims a person id before it knows whether its batch will land, so
+	// a rejected batch leaves shells behind. A person with no name and no link
+	// carries no information, and the age guard keeps one that is about to be
+	// filled from being swept.
+	if _, err := tx.ExecContext(r.Context(),
+		`DELETE FROM people WHERE label='' AND merged_into='' AND deleted_at IS NULL
+		   AND created_at < ?
+		   AND NOT EXISTS(SELECT 1 FROM photo_people pp WHERE pp.person_id=people.id)`,
+		time.Now().UTC().Add(-10*time.Minute).Format(time.RFC3339)); err != nil {
 		a.internal(w, err)
 		return
 	}

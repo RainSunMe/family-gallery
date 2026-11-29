@@ -50,6 +50,7 @@ var messages = Catalog{
 		"object_not_ready":     "File upload is not complete yet, please retry",
 		"origin_rejected":      "Request origin is not trusted",
 		"package_not_found":    "Download part not found",
+		"payload_too_large":    "This batch is too large, split it into smaller ones",
 		"photo_not_found":      "Photo not found or access denied",
 		"photo_not_owned":      "This photo does not exist in the current album",
 		"revoke_own_share":     "You can only revoke shares you created",
@@ -92,6 +93,7 @@ var messages = Catalog{
 		"object_not_ready":     "文件尚未完整上传，请重试",
 		"origin_rejected":      "请求来源不受信任",
 		"package_not_found":    "下载包不存在",
+		"payload_too_large":    "这批数据过大，请拆成更小的批次",
 		"photo_not_found":      "照片不存在或无权访问",
 		"photo_not_owned":      "这张照片不存在或不属于当前相册",
 

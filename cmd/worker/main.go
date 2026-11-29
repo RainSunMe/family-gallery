@@ -317,7 +317,11 @@ func (r *runner) cycle(ctx context.Context) error {
 	pending := r.pending(photos)
 	if len(pending) > 0 {
 		r.log.Info("analysing", "photos", len(pending))
-		if err := r.analyse(ctx, pending); err != nil {
+		// The lease has a short TTL so a dead worker loses it quickly, which
+		// means a long batch must keep renewing. Without this the settings page
+		// reported "no analysis node" for the whole of a first run: the worker
+		// was working hard while its lease had already been written off.
+		if err := r.analyseWithLease(ctx, pending); err != nil {
 			return fmt.Errorf("analyse: %w", err)
 		}
 	}
@@ -372,13 +376,41 @@ func (r *runner) post(ctx context.Context, payload resultsPayload) error {
 // flush submits the measurements and face attributions collected so far.
 func (r *runner) flush(ctx context.Context, photos []apiPhoto) error {
 	analysis := r.analysisEntries(photos)
-	if len(analysis) == 0 && len(r.faces) == 0 {
+	people := dedupeFaces(r.faces)
+	if len(analysis) == 0 && len(people) == 0 {
 		return nil
 	}
 	return r.post(ctx, resultsPayload{
 		Version: r.cfg.AnalyzerVersion, Owner: r.cfg.Owner,
-		Analysis: analysis, People: r.faces,
+		Analysis: analysis, People: people,
 	})
+}
+
+// dedupeFaces keeps the strongest claim per (photo, person). A face can be
+// assigned to the same person twice in one photo, and the server would accept
+// both; removing them here keeps a first-run payload small.
+func dedupeFaces(entries []peopleEntry) []peopleEntry {
+	if len(entries) == 0 {
+		return nil
+	}
+	best := make(map[string]peopleEntry, len(entries))
+	order := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		key := entry.PhotoID + "|" + entry.PersonID
+		if existing, ok := best[key]; ok {
+			if entry.Score > existing.Score {
+				best[key] = entry
+			}
+			continue
+		}
+		best[key] = entry
+		order = append(order, key)
+	}
+	out := make([]peopleEntry, 0, len(order))
+	for _, key := range order {
+		out = append(out, best[key])
+	}
+	return out
 }
 
 func (r *runner) acquireLease(ctx context.Context) bool {
@@ -513,6 +545,39 @@ func parseTime(raw string) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// analyseWithLease runs analyse while renewing the lease in the background.
+// analyse can hold a batch for minutes; the lease TTL is a fraction of that, so
+// renewal cannot live at the cycle boundary.
+func (r *runner) analyseWithLease(ctx context.Context, photos []apiPhoto) error {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(r.cfg.Interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-runCtx.Done():
+				return
+			case <-ticker.C:
+				if !r.acquireLease(runCtx) {
+					// Someone else took over. Stop writing immediately: letting two
+					// workers interleave their projections would flip names and
+					// scores back and forth.
+					r.log.Warn("lost the lease mid-run, aborting")
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	err := r.analyse(runCtx, photos)
+	cancel()
+	<-done
+	return err
 }
 
 // analyse downloads each pending preview, measures it, and queues the face
