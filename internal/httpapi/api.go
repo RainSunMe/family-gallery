@@ -120,6 +120,7 @@ func (a *API) Routes() http.Handler {
 		r.Post("/people/merges/{mergeID}/undo", a.undoMerge)
 		r.Delete("/people/{personID}", a.requireAdmin(a.deletePerson))
 		r.Get("/analysis/status", a.analysisStatus)
+		r.Delete("/analysis/results", a.requireAdmin(a.resetAnalysis))
 		r.Get("/tags", a.tagList)
 		r.Put("/photos/{photoID}/burst-best", a.setBurstBest)
 		r.Get("/photos/{photoID}/burst", a.burstGroup)

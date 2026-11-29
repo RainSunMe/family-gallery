@@ -1,7 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
-import { Activity, Cpu, ScanFace } from 'lucide-react';
-import { analysisStatus } from '../lib/api';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Activity, Cpu, RotateCcw, ScanFace } from 'lucide-react';
+import { analysisStatus, resetAnalysis } from '../lib/api';
 import { useT } from '../lib/i18n';
+import { Dialog } from './ui';
 
 /**
  * The worker is a separate process on a separate machine, so "is it running" is
@@ -11,12 +13,26 @@ import { useT } from '../lib/i18n';
  */
 export function AnalysisCard() {
   const t = useT();
+  const queryClient = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ['analysis-status'], queryFn: analysisStatus, refetchInterval: 30_000 });
+  const [confirming, setConfirming] = useState(false);
+  const [resetting, setResetting] = useState(false);
   if (isLoading || !data) return null;
 
   const percent = data.photos > 0 ? Math.min(100, Math.round((data.analyzed / data.photos) * 100)) : 0;
   const leaseAlive = !!data.lease_owner;
   const nothingYet = data.analyzed === 0 && data.people === 0 && data.burst_groups === 0;
+
+  const reset = async () => {
+    setResetting(true);
+    try {
+      await resetAnalysis();
+      await queryClient.invalidateQueries();
+      setConfirming(false);
+    } finally {
+      setResetting(false);
+    }
+  };
 
   return <section className="mt-7">
     <h2 className="text-xs font-medium mb-3">{t('analysis.title')}</h2>
@@ -46,6 +62,17 @@ export function AnalysisCard() {
       <p className="text-[11px] text-muted leading-6 mt-3">
         {nothingYet ? t('analysis.emptyHint') : t('analysis.safeHint')}
       </p>
+
+      {!nothingYet && <button className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-secondary hover:text-ink" onClick={() => setConfirming(true)}>
+        <RotateCcw className="w-3.5 h-3.5" />{t('analysis.reset')}
+      </button>}
     </div>
+
+    {confirming && <Dialog title={t('analysis.resetTitle')} description={t('analysis.resetBody')} onClose={() => { if (!resetting) setConfirming(false); }}>
+      <div className="dialog-actions">
+        <button className="btn btn-secondary" onClick={() => setConfirming(false)} disabled={resetting}>{t('common.cancel')}</button>
+        <button className="btn btn-danger" onClick={() => void reset()} disabled={resetting}>{resetting ? t('common.saving') : t('analysis.resetConfirm')}</button>
+      </div>
+    </Dialog>}
   </section>;
 }

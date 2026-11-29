@@ -7,7 +7,48 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// AnalysisStatus is the family-facing summary of the optional module. It exists
+// resetAnalysis discards every derived result while keeping the photos.
+//
+// Two things need this. A model change invalidates all embeddings at once, and a
+// clustering bug produces results that are internally consistent but wrong:
+// re-running would simply import them again as seed data. Deleting rows through
+// SQL is not something an operator should have to do against a live database, so
+// it is an admin action here.
+//
+// Photos, albums, names on people that were not derived from analysis (there are
+// none by construction) and the bucket are untouched. What is dropped is exactly
+// what a worker can rebuild.
+func (a *API) resetAnalysis(w http.ResponseWriter, r *http.Request) {
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	counts := map[string]int{}
+	// Child tables first: photo_burst references burst_groups and photo_people
+	// references people, so deleting a parent first violates the foreign key.
+	for _, table := range []string{"photo_people", "photo_burst", "burst_groups", "people", "photo_analysis", "photo_tags", "worker_lease"} {
+		var before int
+		if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM `+table).Scan(&before); err != nil {
+			a.internal(w, err)
+			return
+		}
+		if _, err := tx.ExecContext(r.Context(), `DELETE FROM `+table); err != nil {
+			a.internal(w, err)
+			return
+		}
+		counts[table] = before
+	}
+	if err := tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	a.log.Info("analysis results reset", "counts", counts)
+	writeJSON(w, http.StatusOK, map[string]any{"cleared": counts})
+}
+
+// analysisStatus is the family-facing summary of the optional module. It exists
 // so the settings page can say "3 of 120 analysed" instead of showing nothing,
 // and so a missing worker is visible as a stalled number rather than a mystery.
 type AnalysisStatus struct {

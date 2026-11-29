@@ -103,6 +103,9 @@ export const mergePerson = (id: string, into: string) => api<{ kept: string; mer
 export const undoMerge = (mergeId: string) => api<{ restored: number }>(`/people/merges/${mergeId}/undo`, { method: 'POST', body: '{}' });
 export const deletePerson = (id: string) => api<void>(`/people/${id}`, { method: 'DELETE' });
 export const analysisStatus = () => api<AnalysisStatus>('/analysis/status');
+// Discards derived results (people, groups, scores, tags) and keeps the photos.
+// Needed after a model change, or when a clustering bug has to be undone.
+export const resetAnalysis = () => api<{ cleared: Record<string, number> }>('/analysis/results', { method: 'DELETE' });
 export const listTags = () => api<{ items: TagCount[] }>('/tags');
 export const burstGroup = (photoID: string) => api<BurstGroup>(`/photos/${photoID}/burst`);
 export const setBurstBest = (photoID: string) => api<{ group_id: string; best_photo_id: string }>(`/photos/${photoID}/burst-best`, { method: 'PUT', body: '{}' });
