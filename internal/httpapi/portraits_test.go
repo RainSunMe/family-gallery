@@ -6,12 +6,13 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"math"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// A face box of "x,y,w,h" must be read as fractions of the frame, and anything
+// A box of "x,y,w,h" must be read as fractions of the frame, and anything
 // unreadable must fall back to the whole frame rather than to a wrong crop.
 func TestParseFaceBox(t *testing.T) {
 	box := parseFaceBox("0.1,0.2,0.3,0.4")
@@ -25,6 +26,33 @@ func TestParseFaceBox(t *testing.T) {
 		if parseFaceBox(raw).valid() {
 			t.Fatalf("%q should not be usable", raw)
 		}
+	}
+}
+
+// A detector returns boxes that run past the edge whenever a face is at the edge
+// of the photograph. Treating those as "no coordinates" fell back to a centred
+// crop of the whole picture, which is why a third of a real roster showed a
+// full-length snapshot instead of a face.
+func TestFaceBoxAcceptsAPartlyOutsideBox(t *testing.T) {
+	cases := []string{
+		"-0.0176,0.381,0.0802,0.0831",  // clipped on the left
+		"0.0205,-0.0466,0.0926,0.2394", // clipped on the top
+		"0.9531,0.3913,0.047,0.0851",   // clipped on the right
+		"0.1,0.95,0.2,0.2",             // clipped at the bottom
+	}
+	for _, raw := range cases {
+		if box := parseFaceBox(raw); !box.valid() {
+			t.Fatalf("%q should still be usable", raw)
+		}
+	}
+	// The centre must be the middle of the part that exists.
+	box := parseFaceBox("-0.1,0.4,0.2,0.2")
+	if x, y := box.centre(); math.Abs(x-0.05) > 1e-9 || math.Abs(y-0.5) > 1e-9 {
+		t.Fatalf("centre of a clipped box is (%v,%v), want (0.05,0.5)", x, y)
+	}
+	// A detection almost entirely off the frame is not a face.
+	if parseFaceBox("-0.9,0.4,0.2,0.2").valid() {
+		t.Fatalf("a box that is 50%% outside is not usable")
 	}
 }
 

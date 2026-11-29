@@ -24,6 +24,7 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,7 +53,7 @@ const portraitSize = 480
 // after it had been fixed. It is part of the URL and of the cache name, so a
 // bump invalidates everything while a cover change still invalidates one person.
 // It is a variable only so the test can prove the invalidation works.
-var portraitRenderVersion = "3"
+var portraitRenderVersion = "4"
 
 // portraitPadding is how much of the face box's longest side is added around it.
 // A face box alone is a tight passport crop; a little shoulders and hair makes
@@ -386,9 +387,12 @@ func portraitCrop(img image.Image, box faceBox) image.Rectangle {
 	}
 	var centreX, centreY, side float64
 	if box.valid() {
-		centreX = (box.x + box.w/2) * float64(width)
-		centreY = (box.y + box.h/2) * float64(height)
-		side = portraitPadding * float64(max(box.w*float64(width), box.h*float64(height)))
+		// The visible part of the box, not its nominal centre: a face at the edge is
+		// framed by the half of it that is actually in the picture.
+		relativeX, relativeY := box.centre()
+		centreX = relativeX * float64(width)
+		centreY = relativeY * float64(height)
+		side = portraitPadding * math.Max(box.w*float64(width), box.h*float64(height))
 	} else {
 		centreX, centreY = float64(width)/2, float64(height)/2
 		side = float64(min(width, height))
@@ -416,8 +420,40 @@ func portraitCrop(img image.Image, box faceBox) image.Rectangle {
 // keep working for photos analysed before boxes were recorded.
 type faceBox struct{ x, y, w, h float64 }
 
+// valid reports whether the box can be used as a crop target. A detector
+// routinely returns a box that runs slightly past the edge of the frame, because
+// a face at the border is genuinely half outside the photograph. Rejecting those
+// and falling back to a centred crop of the whole picture turned a face into a
+// full-length snapshot on a third of the roster, so a partly-outside box counts.
+// Only a box with no size, or one that lies entirely outside the frame, is
+// unusable.
 func (b faceBox) valid() bool {
-	return b.w > 0 && b.h > 0 && b.x >= 0 && b.y >= 0 && b.x+b.w <= 1.45 && b.y+b.h <= 1.45
+	if b.w <= 0 || b.h <= 0 {
+		return false
+	}
+	// Clamped overlap with the unit square, as a fraction of the box itself.
+	left := math.Max(b.x, 0)
+	top := math.Max(b.y, 0)
+	right := math.Min(b.x+b.w, 1)
+	bottom := math.Min(b.y+b.h, 1)
+	if right <= left || bottom <= top {
+		return false
+	}
+	visible := (right - left) * (bottom - top) / (b.w * b.h)
+	// A box that is almost entirely off-screen is a detection artefact, not a face
+	// whose surroundings are worth cropping.
+	return visible >= 0.25
+}
+
+// centre returns the middle of the visible part of the box, so a face cut by the
+// edge is framed by the half of it that exists rather than by the half that does
+// not.
+func (b faceBox) centre() (float64, float64) {
+	left := math.Max(b.x, 0)
+	top := math.Max(b.y, 0)
+	right := math.Min(b.x+b.w, 1)
+	bottom := math.Min(b.y+b.h, 1)
+	return (left + right) / 2, (top + bottom) / 2
 }
 
 func parseFaceBox(text string) faceBox {
