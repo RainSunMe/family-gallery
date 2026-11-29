@@ -7,6 +7,7 @@ import { LOCALES, useLocale, useSetLocale, useT } from '../lib/i18n';
 import { DISPLAY_NAME_MAX, getDisplayName, setDisplayName } from '../lib/identity';
 import { PageHeading } from './LibraryPages';
 import { InviteManager } from './InviteManager';
+import { AnalysisCard } from './AnalysisCard';
 
 /**
  * Settings is a page, not a dialog.
@@ -68,6 +69,7 @@ export function SettingsPage({ role, dark, onTheme, onLogout }: {
       </form>
 
       {role === 'admin' && <InviteManager />}
+      {site.analysis && <AnalysisCard />}
 
       <h2 className="text-xs font-medium mt-7 mb-3">{t('settings.appearance')}</h2>
       <div className="grid grid-cols-2 gap-3">

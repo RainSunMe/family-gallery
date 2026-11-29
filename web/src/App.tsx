@@ -7,6 +7,7 @@ import { AlbumsPage, PhotosPage } from './components/LibraryPages';
 import { SharesPage } from './components/SharingPages';
 import { TrashPage } from './components/TrashPage';
 import { UploadQueuePage } from './components/UploadQueue';
+import { PeoplePage, PersonPage } from './components/PeoplePages';
 import { SettingsPage } from './components/SettingsPage';
 import { InvitePage } from './components/InvitePage';
 import { HeaderTitleProvider } from './components/HeaderTitleContext';
@@ -42,6 +43,14 @@ function UploadsRoute() {
   const actions = useFamilyActions();
   return <UploadQueuePage onAdd={actions.onUpload} onReattach={actions.onReattach} onToast={actions.onToast} />;
 }
+// The people views only render what the optional analysis worker has projected.
+// An empty list is the normal state on an instance that never ran a worker.
+function PeopleRoute() { const actions = useFamilyActions(); return <PeoplePage onToast={actions.onToast} />; }
+function PersonRoute() {
+  const { personID } = personDetailRoute.useParams();
+  const actions = useFamilyActions();
+  return <PersonPage personID={personID} canDelete={actions.role === 'admin'} onToast={actions.onToast} />;
+}
 function SettingsRoute() {
   const actions = useFamilyActions();
   return <SettingsPage role={actions.role} dark={actions.dark} onTheme={actions.onTheme} onLogout={actions.onLogout} />;
@@ -67,6 +76,8 @@ const albumDetailRoute = createRoute({ getParentRoute: () => familyRoute, path: 
 const sharesRoute = createRoute({ getParentRoute: () => familyRoute, path: '/shares', component: SharesRoute });
 const trashRoute = createRoute({ getParentRoute: () => familyRoute, path: '/trash', component: TrashRoute });
 const uploadsRoute = createRoute({ getParentRoute: () => familyRoute, path: '/uploads', component: UploadsRoute });
+const peopleRoute = createRoute({ getParentRoute: () => familyRoute, path: '/people', component: PeopleRoute });
+const personDetailRoute = createRoute({ getParentRoute: () => familyRoute, path: '/people/$personID', component: PersonRoute });
 const settingsRoute = createRoute({ getParentRoute: () => familyRoute, path: '/settings', component: SettingsRoute });
 // Invite links put their token in the fragment; the route itself stays fixed at
 // /invite so a copied URL never carries the token.
@@ -80,7 +91,7 @@ const legacyCollectRoute = createRoute({
   beforeLoad: ({ params }) => { throw redirect({ to: '/guest/share/$token', params: { token: params.token }, replace: true }); },
 });
 const routeTree = rootRoute.addChildren([
-  familyRoute.addChildren([albumsRoute, albumsIndexRoute, photosRoute, albumDetailRoute, sharesRoute, trashRoute, uploadsRoute, settingsRoute]),
+  familyRoute.addChildren([albumsRoute, albumsIndexRoute, photosRoute, albumDetailRoute, sharesRoute, trashRoute, uploadsRoute, peopleRoute, personDetailRoute, settingsRoute]),
   inviteRoute, guestShareRoute, legacyCollectRoute,
 ]);
 const router = createRouter({ routeTree });

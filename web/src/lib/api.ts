@@ -10,7 +10,26 @@ export type Album = {
 export type Photo = {
   id: string; album_id: string; name: string; mime: string; size: number;
   width: number; height: number; taken_at: string; contributor?: string; status?: string;
+  // Set only when the optional analysis module has grouped this photo into a
+  // burst. Zero/undefined means "no group", and the grid renders as before.
+  burst_size?: number; burst_rank?: number; burst_best?: boolean;
 };
+export type Person = {
+  id: string; label: string; cover_url: string; cover_photo_id: string;
+  photo_count: number; updated_at: string;
+};
+export type AnalysisStatus = {
+  configured: boolean; photos: number; analyzed: number; burst_groups: number;
+  burst_photos: number; people: number; unnamed: number; suggestions: number;
+  rejected: number; lease_owner: string; lease_expires_at: string;
+  last_analyzed_at: string; analyzer_version: string; faces_disabled: boolean;
+};
+export type BurstMember = {
+  id: string; name: string; taken_at: string; url: string;
+  width: number; height: number; mime: string; is_best: boolean;
+};
+export type BurstGroup = { group_id: string; best_photo_id: string; members: BurstMember[] };
+export type TagCount = { tag: string; count: number };
 export type PhotoPage = { items: Photo[]; urls: Record<string, string>; next_cursor: string };
 export type Share = { id: string; album_id: string; album_name: string; album_cover_url: string; photo_count: number; expires_at: string; created_at: string; view_count: number; url: string };
 // An invite link grants a family session. `valid` is computed by the server so
@@ -67,13 +86,28 @@ export const getAlbum = (id: string) => api<Album>(`/albums/${id}`);
 // Photos are cursor-paginated: the server returns one page plus the cursor of
 // the next one. Cursors are keyset-based (`taken_at|id`), so a page stays stable
 // even while an upload is still adding photos to the album.
-export const listPhotos = (albumId = '', type = 'all', cursor = '') => {
+export const listPhotos = (albumId = '', type = 'all', cursor = '', facet = '', value = '') => {
   const query = new URLSearchParams();
   if (type !== 'all') query.set('type', type);
+  if (facet) query.set('facet', facet);
+  if (value) query.set('value', value);
   if (cursor) query.set('cursor', cursor);
   const suffix = query.toString();
   return api<PhotoPage>(`${albumId ? `/albums/${albumId}/photos` : '/photos'}${suffix ? `?${suffix}` : ''}`);
 };
+// People are only populated when the optional analysis worker has run; an empty
+// list is a normal state, not an error.
+export const listPeople = () => api<{ items: Person[] }>('/people');
+export const renamePerson = (id: string, label: string) => api<{ updated: boolean }>(`/people/${id}`, { method: 'PATCH', body: JSON.stringify({ label }) });
+export const mergePerson = (id: string, into: string) => api<{ kept: string; merged: string; photos: number; merge_id: string }>(`/people/${id}/merge`, { method: 'POST', body: JSON.stringify({ into }) });
+export const undoMerge = (mergeId: string) => api<{ restored: number }>(`/people/merges/${mergeId}/undo`, { method: 'POST', body: '{}' });
+export const deletePerson = (id: string) => api<void>(`/people/${id}`, { method: 'DELETE' });
+export const analysisStatus = () => api<AnalysisStatus>('/analysis/status');
+export const listTags = () => api<{ items: TagCount[] }>('/tags');
+export const burstGroup = (photoID: string) => api<BurstGroup>(`/photos/${photoID}/burst`);
+export const setBurstBest = (photoID: string) => api<{ group_id: string; best_photo_id: string }>(`/photos/${photoID}/burst-best`, { method: 'PUT', body: '{}' });
+export const addUserTag = (photoID: string, tag: string) => api<{ tag: string }>(`/photos/${photoID}/tags`, { method: 'PUT', body: JSON.stringify({ tag }) });
+export const removeUserTag = (photoID: string, tag: string) => api<{ deleted: boolean }>(`/photos/${photoID}/tags/${encodeURIComponent(tag)}`, { method: 'DELETE' });
 export const listShares = () => api<{ items: Share[] }>('/shares');
 export const createAlbum = (input: { name: string; description: string }) => api<Album>('/albums', { method: 'POST', body: JSON.stringify(input) });
 export const updateAlbum = (id: string, input: { name: string; description: string }) => api<{ updated: boolean }>(`/albums/${id}`, { method: 'PATCH', body: JSON.stringify(input) });

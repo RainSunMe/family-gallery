@@ -1,13 +1,14 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { Image, LayoutGrid, Link2, FolderPlus, Settings2, Plus, ImagePlus, ArrowLeft, ArrowDownToLine, Trash2, UploadCloud, MoreHorizontal, Pencil } from 'lucide-react';
+import { Image, LayoutGrid, Link2, FolderPlus, Settings2, Plus, ImagePlus, ArrowLeft, ArrowDownToLine, Trash2, UploadCloud, MoreHorizontal, Pencil, Users } from 'lucide-react';
 import { Brand } from './ui';
 import { DownloadDialog } from './LibraryPages';
 import { ShareDialog } from './SharingPages';
 import { useHeaderTitleState } from './HeaderTitleContext';
 import type { Role, Album } from '../lib/api';
 import { listAlbums } from '../lib/api';
+import { useSite } from '../lib/site';
 import { useT } from '../lib/i18n';
 
 // Only the door that actually faces family members belongs under "Share with
@@ -15,12 +16,16 @@ import { useT } from '../lib/i18n';
 // member capability and needs no special link. The queue and the trash are views
 // over this library's own state, so they stay with the library. Creating an album
 // is an action, not a destination, and the topbar "+" menu already carries it.
-const sidebarSections: { label: string; items: { to: string; key: string; icon: typeof Image }[] }[] = [
+// `face` marks items that only make sense once the optional analysis module has
+// produced something: they are filtered out when the server says the feature is
+// off, so an unconfigured instance looks exactly as it did before.
+const sidebarSections: { label: string; items: { to: string; key: string; icon: typeof Image; face?: boolean }[] }[] = [
   {
     label: 'nav.library',
     items: [
       { to: '/photos', key: 'nav.photos', icon: Image },
       { to: '/albums', key: 'nav.albums', icon: LayoutGrid },
+      { to: '/people', key: 'nav.people', icon: Users, face: true },
       { to: '/uploads', key: 'queue.title', icon: UploadCloud },
       { to: '/trash', key: 'nav.trash', icon: Trash2 },
     ],
@@ -58,9 +63,12 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
   const createRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const t = useT();
+  const site = useSite();
   const queryClient = useQueryClient();
   const { title: headerTitle, back, download, share, more } = useHeaderTitleState();
-  const active = (to: string) => pathname === to || (to === '/albums' && pathname.startsWith('/albums/'));
+  const active = (to: string) => pathname === to
+    || (to === '/albums' && pathname.startsWith('/albums/'))
+    || (to === '/people' && pathname.startsWith('/people/'));
   useEffect(() => {
     const update = () => setScrolled(window.scrollY > 2);
     update();
@@ -106,7 +114,7 @@ export function Shell({ children, role, albumCount, queueCount = 0, onUpload, on
       {sidebarSections.map((section, sectionIndex) => <Fragment key={section.label}>
         <p className={`text-[11px] text-muted px-3 mb-2 ${sectionIndex > 0 ? 'mt-7' : ''}`}>{t(section.label)}</p>
         <nav className="flex flex-col gap-1" aria-label={t(section.label)}>
-          {section.items.map(item => <Link key={item.to} to={item.to} className={`nav-link ${active(item.to) ? 'active' : ''}`}>
+          {section.items.filter(item => !item.face || site.face).map(item => <Link key={item.to} to={item.to} className={`nav-link ${active(item.to) ? 'active' : ''}`}>
             <item.icon className="icon" />
             <span>{t(item.key)}</span>
             {item.to === '/albums' && <small className="ml-auto text-[10px] text-muted">{albumCount}</small>}

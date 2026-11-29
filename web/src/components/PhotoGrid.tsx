@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, CheckSquare2, ImageIcon, ImageOff, Play, Trash2 } from 'lucide-react';
+import { Check, CheckSquare2, ImageIcon, ImageOff, Layers, Play, Star, Trash2 } from 'lucide-react';
 import type { Photo } from '../lib/api';
 import { formatDate } from '../lib/api';
 import { useT } from '../lib/i18n';
 
 export { PhotoViewer } from './PhotoViewer';
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, onTrash }: {
+const burstStyles = `
+  /* The badge only appears on a grouped frame, so a library without the
+     analysis module looks exactly as it did before. */
+  .photo-burst{position:absolute;top:6px;right:6px;z-index:2;display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:999px;background:#172b32b8;border:1px solid #ffffff59;color:#fff;font-size:10px;line-height:1.4;letter-spacing:.02em;backdrop-filter:blur(8px);pointer-events:none}
+  .photo-burst.is-best{background:#c9a227d9;border-color:#fff6d0;color:#241c00}
+  .photo-burst svg{width:10px;height:10px}
+`;
+
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, onTrash, onSetBurstBest }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
   onSelect: (id: string) => void;
   /** Select or clear a whole day at once. */
@@ -14,6 +22,8 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   onStartSelection: (id: string) => void; onOpen: (index: number) => void;
   onSetCover?: (photo: Photo) => void | Promise<void>;
   onTrash?: (photo: Photo) => void;
+  /** Promote this frame to its burst's pick. Only offered when it is not the pick. */
+  onSetBurstBest?: (photo: Photo) => void | Promise<void>;
 }) {
   const t = useT();
   const [context, setContext] = useState<{ x: number; y: number; index: number } | null>(null);
@@ -38,12 +48,12 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   const openContext = (x: number, y: number, index: number) => {
     window.clearTimeout(longPress.current.timer);
     // Keep the menu on screen: each entry is ~44px, plus the panel padding.
-    const entries = 2 + (onSetCover ? 1 : 0) + (onTrash ? 1 : 0);
+    const entries = 2 + (onSetCover ? 1 : 0) + (onTrash ? 1 : 0) + (onSetBurstBest ? 1 : 0);
     setContext({ x: Math.max(8, Math.min(x, window.innerWidth - 208)), y: Math.max(8, Math.min(y, window.innerHeight - (entries * 44 + 22))), index });
   };
   const groups = new Map<string, { photo: Photo; index: number }[]>();
   photos.forEach((photo, index) => { const date = formatDate(photo.taken_at); if (!groups.has(date)) groups.set(date, []); groups.get(date)!.push({ photo, index }); });
-  return <div className={selecting ? 'selecting' : ''}>{[...groups.entries()].map(([date, items]) => {
+  return <div className={selecting ? 'selecting' : ''}><style>{burstStyles}</style>{[...groups.entries()].map(([date, items]) => {
     // A day header doubles as a bulk toggle while selecting. It only appears in
     // selection mode: outside it there is nothing for it to act on, and the row
     // has to stay quiet enough to read as a date.
@@ -72,6 +82,9 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
       aria-pressed={selecting ? selected.has(photo.id) : undefined}>
       {urls[photo.id] ? <img src={urls[photo.id]} alt={photo.name} loading="lazy" draggable={false} /> : <span className="photo-fallback"><ImageOff className="icon" /></span>}
       {photo.mime.startsWith('video/') && <span className="photo-video-badge" aria-hidden="true"><Play className="icon" fill="currentColor" /></span>}
+      {(photo.burst_size || 0) > 1 && <span className={`photo-burst ${photo.burst_best ? 'is-best' : ''}`} aria-hidden="true">
+        {photo.burst_best ? <Star /> : <Layers />}{photo.burst_best ? t('grid.burstBest') : `${(photo.burst_rank || 0) + 1}/${photo.burst_size}`}
+      </span>}
       {/* Transparent hit layer over the thumbnail. It is not an <img>, so the
           browser (and WeChat's in-app browser) has no image to long-press: the
           gesture stays in the app and only our own select mode fires. */}
@@ -83,6 +96,7 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   {context && contextPhoto && <div className="photo-context" role="menu" style={{ left: context.x, top: context.y }} onPointerDown={event => event.stopPropagation()}>
     <button role="menuitem" autoFocus onClick={() => { onStartSelection(contextPhoto.id); setContext(null); }}><CheckSquare2 className="icon" />{t('grid.multiSelect')}</button>
     <button role="menuitem" onClick={() => { onOpen(context.index); setContext(null); }}><ImageIcon className="icon" />{t('grid.viewPhoto')}</button>
+    {onSetBurstBest && (contextPhoto.burst_size || 0) > 1 && !contextPhoto.burst_best && <button role="menuitem" onClick={() => { void onSetBurstBest(contextPhoto); setContext(null); }}><Star className="icon" />{t('grid.setBurstBest')}</button>}
     {onSetCover && <button role="menuitem" onClick={() => { void onSetCover(contextPhoto); setContext(null); }}><ImageIcon className="icon" />{t('grid.setCover')}</button>}
     {onTrash && <button role="menuitem" className="danger" onClick={() => { onTrash(contextPhoto); setContext(null); }}><Trash2 className="icon" />{t('grid.moveToTrash')}</button>}
   </div>}

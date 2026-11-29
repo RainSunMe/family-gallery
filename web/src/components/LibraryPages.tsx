@@ -4,7 +4,7 @@ import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, CalendarRange, ChevronD
 import { Link } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Album, DownloadJob, Photo, PhotoPage } from '../lib/api';
-import { createDownload, getAlbum, getDownload, listAlbums, listPhotos, setAlbumCover, signDownload, updateAlbum } from '../lib/api';
+import { createDownload, getAlbum, getDownload, listAlbums, listPhotos, setAlbumCover, signDownload, updateAlbum, analysisStatus, setBurstBest } from '../lib/api';
 import { Dialog, Empty, Loading, Note } from './ui';
 import { useLocale, useT } from '../lib/i18n';
 import { usePageTitleScroll, useHeaderBack, useHeaderDownload, useHeaderShare, useHeaderMore } from './HeaderTitleContext';
@@ -103,13 +103,19 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
   useHeaderShare(albumID && !guestToken && onShare ? albumID : '');
   const { data: album } = useQuery({ queryKey: ['album', albumID, guestToken], queryFn: () => guestAlbum ? guestAlbum() : getAlbum(albumID!), enabled: !!albumID });
   const titleRef = usePageTitleScroll(album?.name || t('photos.title'));
+  // Burst views are only offered once the optional analysis module has grouped
+  // something. On an instance that never ran a worker the query returns zeroes
+  // and this row never renders, so the page is unchanged.
+  const { data: analysis } = useQuery({ queryKey: ['analysis-status'], queryFn: analysisStatus, staleTime: 60_000, enabled: !guestToken });
+  const [view, setView] = useState<'all' | 'best' | 'dropped'>('all');
+  const hasBursts = !guestToken && (analysis?.burst_groups || 0) > 0;
   // One page is 60 photos. A resumable upload of a camera roll easily produces
   // hundreds, and the grid used to render only the first page — the album's
   // header count came from `photo_count`, so the two disagreed with no way to
   // see the rest. Pages are now accumulated as the sentinel below scrolls in.
   const { data, isLoading, error, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery({
-    queryKey: ['photos', albumID || 'all', guestToken],
-    queryFn: ({ pageParam }) => guestPhotos ? guestPhotos(pageParam) : listPhotos(albumID, 'all', pageParam),
+    queryKey: ['photos', albumID || 'all', guestToken, view],
+    queryFn: ({ pageParam }) => guestPhotos ? guestPhotos(pageParam) : listPhotos(albumID, 'all', pageParam, view === 'all' ? '' : view),
     initialPageParam: '',
     getNextPageParam: last => last.next_cursor || undefined,
   });
@@ -165,6 +171,15 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
       onToast?.(t('albums.coverUpdated'));
     } catch (reason) { onToast?.(reason instanceof Error ? reason.message : t('albums.coverFailed')); }
   };
+  // Overruling the ranker is the one burst action a person can take. It flips
+  // `manual=1` on the server, after which no worker run may move the pick.
+  const promoteBest = async (photo: Photo) => {
+    try {
+      await setBurstBest(photo.id);
+      await Promise.all([client.invalidateQueries({ queryKey: ['photos'] }), client.invalidateQueries({ queryKey: ['analysis-status'] })]);
+      onToast?.(t('grid.burstBestSet'));
+    } catch { onToast?.(t('grid.burstBestFailed')); }
+  };
   // Edit and delete used to be two buttons beside the title. They now live in the
   // topbar's "more" menu with download, so there is a single action cluster at
   // the top right and the heading keeps its full width on a phone.
@@ -185,7 +200,11 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
       <strong className="text-[15px] font-medium">{selected.size ? t('photos.selected', { count: selected.size }) : t('photos.select')}</strong>
       <button className="ml-auto text-xs text-accent" onClick={() => setSelected(selected.size === photos.length ? new Set() : new Set(photos.map(photo => photo.id)))}>{selected.size === photos.length && photos.length > 0 ? t('photos.deselectAll') : t('photos.selectAll')}</button>
     </div> : album && <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted mb-6 -mt-3"><span className="inline-flex items-center gap-1.5"><Image className="w-3.5 h-3.5" />{t('photos.count', { count: album.photo_count })}</span>{takenRange && <span className="inline-flex items-center gap-1.5" title={t('photos.takenRange', { range: takenRange })}><CalendarRange className="w-3.5 h-3.5" />{takenRange}</span>}<span className="inline-flex items-center gap-1.5"><Link2 className="w-3.5 h-3.5" />{guestToken ? t('photos.guest') : album.shared ? t('albums.shared') : t('albums.private')}</span></div>}
-    {isLoading ? <Loading rows={2} /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('photos.loadError')} description={error.message} action={<button className="btn btn-secondary" onClick={() => refetch()}>{t('common.retry')}</button>} /> : photos.length ? <><PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected} onSelect={select} onSelectMany={selectMany} onStartSelection={startSelection} onOpen={setViewer} onSetCover={canSetCover && albumID ? setCover : undefined} onTrash={canTrash ? photo => onTrash?.([photo.id]) : undefined} />{hasNextPage && <div ref={moreRef} className="flex justify-center mt-8"><button className="btn btn-secondary" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>{isFetchingNextPage ? <LoaderCircle className="icon animate-spin" /> : <ChevronDown className="icon" />}{isFetchingNextPage ? t('photos.loadingMore') : t('photos.loadMore')}</button></div>}</> : <Empty icon={<Image className="w-8 h-8" />} title={t('photos.emptyTitle')} description={albumID ? t('photos.emptyAlbum') : t('photos.emptyAll')} action={onUpload && <button className="btn btn-secondary" onClick={onUpload}><ArrowUpFromLine className="icon" />{t('photos.chooseUpload')}</button>} />}
+    {hasBursts && <div className="inline-flex items-center gap-1 p-1 mb-5 -mt-1 rounded-[11px] border border-line bg-soft text-[12px]" role="group" aria-label={t('grid.burstViews')}>
+      {([['all', 'grid.burstViewAll'], ['best', 'grid.burstViewBest'], ['dropped', 'grid.burstViewDropped']] as const).map(([key, label]) => <button key={key} type="button" onClick={() => setView(key)} aria-pressed={view === key}
+        className={`px-3 py-1.5 rounded-[8px] transition-colors ${view === key ? 'bg-surface text-ink shadow-sm' : 'text-secondary hover:text-ink'}`}>{t(label)}</button>)}
+    </div>}
+    {isLoading ? <Loading rows={2} /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('photos.loadError')} description={error.message} action={<button className="btn btn-secondary" onClick={() => refetch()}>{t('common.retry')}</button>} /> : photos.length ? <><PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected} onSelect={select} onSelectMany={selectMany} onStartSelection={startSelection} onOpen={setViewer} onSetCover={canSetCover && albumID ? setCover : undefined} onSetBurstBest={hasBursts ? promoteBest : undefined} onTrash={canTrash ? photo => onTrash?.([photo.id]) : undefined} />{hasNextPage && <div ref={moreRef} className="flex justify-center mt-8"><button className="btn btn-secondary" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>{isFetchingNextPage ? <LoaderCircle className="icon animate-spin" /> : <ChevronDown className="icon" />}{isFetchingNextPage ? t('photos.loadingMore') : t('photos.loadMore')}</button></div>}</> : <Empty icon={<Image className="w-8 h-8" />} title={t('photos.emptyTitle')} description={albumID ? t('photos.emptyAlbum') : t('photos.emptyAll')} action={onUpload && <button className="btn btn-secondary" onClick={onUpload}><ArrowUpFromLine className="icon" />{t('photos.chooseUpload')}</button>} />}
     {selecting && <PhotoActionBar actions={[
       { key: 'download', label: t('photos.download'), icon: ArrowDownToLine, onClick: () => setDownload(true), disabled: !selected.size },
       // A cover is one photo, so this only ever applies to a single selection —
