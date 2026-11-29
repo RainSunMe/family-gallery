@@ -96,5 +96,11 @@ func (r *runner) strangers(people []apiPerson) []strangerFlag {
 			out = append(out, strangerFlag{PersonID: person.ID, Suspect: suspect})
 		}
 	}
+	// One line per cycle only when something moved: without it, "the flag was
+	// never computed" and "nothing qualified" look identical from outside,
+	// which is exactly how this went unnoticed after the image shipped.
+	if len(out) > 0 && r.log != nil {
+		r.log.Info("passers-by verdict changed", "named", namedCount, "flagged", len(out))
+	}
 	return out
 }
