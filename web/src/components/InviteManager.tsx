@@ -49,9 +49,13 @@ export function InviteManager() {
     <h2 className="text-xs font-medium mt-7 mb-3">{t('settings.invites')}</h2>
     <div className="panel p-4">
       <p className="text-[11px] text-muted leading-6 mb-3">{t('settings.invitesHint')}</p>
-      <div className="flex items-end gap-2">
-        <div className="flex-1">
-          <label className="field-label" htmlFor="invite-expiry">{t('settings.invitesExpiry')}</label>
+      {/* The label sits above the row, not inside the left column: with it inside,
+          aligning to the bottom by height left the button shorter than the trigger
+          and the two boxes visibly stepped. Stretching instead makes the button
+          take the trigger's exact height at every font size. */}
+      <label className="field-label" htmlFor="invite-expiry">{t('settings.invitesExpiry')}</label>
+      <div className="flex items-stretch gap-2">
+        <div className="flex-1 min-w-0">
           <Select id="invite-expiry" value={days} onChange={setDays} disabled={busy} options={[
             { value: '7', label: t('sharing.days', { count: 7 }) },
             { value: '30', label: t('sharing.days', { count: 30 }) },
