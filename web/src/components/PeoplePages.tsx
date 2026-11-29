@@ -148,12 +148,28 @@ function RenamePerson({ person, onClose, onSaved }: { person: Person; onClose: (
       setBusy(false);
     }
   };
+  // Choosing a portrait by hand has to be undoable, or the only way back to the
+  // automatic pick is to remember which photo it used to be.
+  const resetCover = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await setPersonCover(person.id, '');
+      onSaved(t('people.coverReset'));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t('people.failed'));
+      setBusy(false);
+    }
+  };
   return <Dialog title={t('people.renameTitle')} description={t('people.renameDescription')} onClose={() => { if (!busy) onClose(); }}>
     <label className="field-label" htmlFor="person-name">{t('people.rename')}</label>
     <input id="person-name" className="field" value={label} maxLength={40} autoFocus
       onChange={event => setLabel(event.target.value)}
       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void save(); } }} />
     {error && <p className="text-xs text-[#a25142] mt-3">{error}</p>}
+    {person.cover_photo_id && <button className="btn btn-secondary w-full mt-3" onClick={() => void resetCover()} disabled={busy}>
+      {t('people.coverAuto')}
+    </button>}
     <div className="dialog-actions">
       <button className="btn btn-secondary" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
       <button className="btn btn-primary" onClick={() => void save()} disabled={busy}>{busy ? t('common.saving') : t('common.save')}</button>
