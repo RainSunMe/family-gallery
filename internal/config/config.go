@@ -25,6 +25,11 @@ type Config struct {
 	DefaultLanguage  string
 	S3Endpoint       string
 	S3PublicEndpoint string
+	// S3WorkerEndpoint is what the integration API signs for when the analysis
+	// worker asks for `via: "internal"`. Production reaches the bucket over its
+	// public hostname, so signing for the LAN address needs its own value; this
+	// defaults to S3Endpoint, which is already private in a single-machine setup.
+	S3WorkerEndpoint string
 	S3Region         string
 	S3Bucket         string
 	S3AccessKey      string
@@ -64,6 +69,18 @@ type Config struct {
 	// abandoned 1000-photo batch would otherwise sit in storage forever.
 	// Zero disables the sweep.
 	StaleUploadRetention time.Duration
+
+	// IntegrationToken authenticates the optional analysis worker described in
+	// docs/11-ai-analysis.md. An empty value removes the whole
+	// /api/v1/integrations surface, so the feature is off by default.
+	IntegrationToken string
+	// FaceEnabled only controls what the interface shows. The integration API
+	// stays available whenever IntegrationToken is set, so a worker can run
+	// before anyone turns the views on.
+	FaceEnabled bool
+	// AnalysisBatch caps how many ids one integration call may carry. The worker
+	// is expected to batch rather than stream: SQLite has a single writer here.
+	AnalysisBatch int
 }
 
 func Load() (Config, error) {
@@ -92,6 +109,7 @@ func Load() (Config, error) {
 		DefaultLanguage:  language(get("DEFAULT_LANGUAGE", "en")),
 		S3Endpoint:       strings.TrimRight(os.Getenv("S3_ENDPOINT"), "/"),
 		S3PublicEndpoint: strings.TrimRight(get("S3_PUBLIC_ENDPOINT", os.Getenv("S3_ENDPOINT")), "/"),
+		S3WorkerEndpoint: strings.TrimRight(get("S3_WORKER_ENDPOINT", os.Getenv("S3_ENDPOINT")), "/"),
 		S3Region:         get("S3_REGION", "garage"),
 		S3Bucket:         os.Getenv("S3_BUCKET"),
 		S3AccessKey:      os.Getenv("S3_ACCESS_KEY"),
@@ -115,6 +133,9 @@ func Load() (Config, error) {
 		DedupBackfill:        boolean(get, "DEDUP_BACKFILL", false),
 		TrashRetention:       retention(get, "TRASH_RETENTION", 30*24*time.Hour),
 		StaleUploadRetention: retention(get, "STALE_UPLOAD_RETENTION", 7*24*time.Hour),
+		IntegrationToken:     strings.TrimSpace(os.Getenv("INTEGRATION_TOKEN")),
+		FaceEnabled:          boolean(get, "FACE_ENABLED", false),
+		AnalysisBatch:        integer(get, "ANALYSIS_BATCH", 200),
 	}
 	if cfg.FamilyPassword == "" || cfg.AdminPassword == "" {
 		return Config{}, errors.New("FAMILY_PASSWORD and ADMIN_PASSWORD must be set")
@@ -142,6 +163,14 @@ func Load() (Config, error) {
 	}
 	if cfg.MaxUploadSize < cfg.MultipartPartSize {
 		return Config{}, errors.New("MAX_UPLOAD_SIZE must not be smaller than MULTIPART_PART_SIZE")
+	}
+	// The integration token guards an API that can attach faces to photos, so a
+	// short one is treated as a configuration error rather than a weak default.
+	if cfg.IntegrationToken != "" && len(cfg.IntegrationToken) < 32 {
+		return Config{}, errors.New("INTEGRATION_TOKEN must be at least 32 characters")
+	}
+	if cfg.AnalysisBatch < 1 || cfg.AnalysisBatch > 1000 {
+		return Config{}, errors.New("ANALYSIS_BATCH must be between 1 and 1000")
 	}
 	return cfg, nil
 }

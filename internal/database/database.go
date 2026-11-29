@@ -108,6 +108,76 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 			return nil, fmt.Errorf("migrate upload queue: %w", err)
 		}
 	}
+	// Optional analysis module (docs/11-ai-analysis.md). These tables hold only
+	// the two things the main database owns: the user's decisions (names, merges,
+	// rejections, a manually chosen best frame) and the small visible results
+	// (scores, groups, tags, face boxes). Embeddings and every other large piece
+	// of algorithm state stay in the worker, which may be deleted at any time.
+	//
+	// All of this is additive and unused unless INTEGRATION_TOKEN is configured:
+	// no existing query joins these tables, so a database that never runs the
+	// worker behaves exactly as before.
+	for _, statement := range []string{
+		`CREATE TABLE IF NOT EXISTS people (
+		 id TEXT PRIMARY KEY, label TEXT NOT NULL DEFAULT '',
+		 cover_photo_id TEXT NOT NULL DEFAULT '', merged_into TEXT NOT NULL DEFAULT '',
+		 deleted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS people_updated ON people(updated_at)`,
+		`CREATE TABLE IF NOT EXISTS photo_people (
+		 photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+		 person_id TEXT NOT NULL REFERENCES people(id),
+		 origin TEXT NOT NULL DEFAULT 'ai', state TEXT NOT NULL DEFAULT 'suggested',
+		 score REAL NOT NULL DEFAULT 0, bbox TEXT NOT NULL DEFAULT '',
+		 locked INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL,
+		 PRIMARY KEY (photo_id, person_id))`,
+		`CREATE INDEX IF NOT EXISTS photo_people_person ON photo_people(person_id, state)`,
+		`CREATE INDEX IF NOT EXISTS photo_people_updated ON photo_people(updated_at)`,
+		`CREATE TABLE IF NOT EXISTS burst_groups (
+		 id TEXT PRIMARY KEY, album_id TEXT NOT NULL REFERENCES albums(id),
+		 group_key TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0,
+		 best_photo_id TEXT NOT NULL DEFAULT '', best_score REAL,
+		 manual INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+		 UNIQUE (album_id, group_key))`,
+		`CREATE TABLE IF NOT EXISTS photo_burst (
+		 photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+		 group_id TEXT NOT NULL REFERENCES burst_groups(id), rank INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE INDEX IF NOT EXISTS photo_burst_group ON photo_burst(group_id, rank)`,
+		`CREATE TABLE IF NOT EXISTS photo_tags (
+		 photo_id TEXT NOT NULL REFERENCES photos(id) ON DELETE CASCADE,
+		 tag TEXT NOT NULL, origin TEXT NOT NULL DEFAULT 'ai',
+		 confidence REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+		 PRIMARY KEY (photo_id, tag))`,
+		`CREATE INDEX IF NOT EXISTS photo_tags_tag ON photo_tags(tag)`,
+		`CREATE TABLE IF NOT EXISTS photo_analysis (
+		 photo_id TEXT PRIMARY KEY REFERENCES photos(id) ON DELETE CASCADE,
+		 analyzer_version TEXT NOT NULL, face_count INTEGER NOT NULL DEFAULT 0,
+		 quality REAL, analyzed_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS people_links (
+		 a TEXT NOT NULL, b TEXT NOT NULL, kind TEXT NOT NULL,
+		 created_at TEXT NOT NULL, PRIMARY KEY (a, b, kind))`,
+		`CREATE TABLE IF NOT EXISTS people_merge_log (
+		 id TEXT PRIMARY KEY, merged_id TEXT NOT NULL, into_id TEXT NOT NULL,
+		 moved_rows INTEGER NOT NULL DEFAULT 0, moved_ids TEXT NOT NULL DEFAULT '[]',
+		 created_at TEXT NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS worker_lease (
+		 id TEXT PRIMARY KEY, owner TEXT NOT NULL DEFAULT '',
+		 expires_at TEXT NOT NULL, updated_at TEXT NOT NULL)`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrate analysis: %w", err)
+		}
+	}
+	// Columns added after the table above first shipped. Tolerating "duplicate
+	// column name" is what lets an existing database start on a newer release.
+	for _, statement := range []string{
+		`ALTER TABLE people_merge_log ADD COLUMN moved_ids TEXT NOT NULL DEFAULT '[]'`,
+	} {
+		if _, err := db.ExecContext(ctx, statement); err != nil && !strings.Contains(err.Error(), "duplicate column name") {
+			db.Close()
+			return nil, fmt.Errorf("migrate analysis column: %w", err)
+		}
+	}
 	return db, nil
 }
 
