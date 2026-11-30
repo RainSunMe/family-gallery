@@ -2,7 +2,8 @@
 
 Guidance for coding agents working in this repository. Read this before changing
 code. The release procedure lives in
-[docs/08-release-workflow.md](./docs/08-release-workflow.md).
+[docs/08-release-workflow.md](./docs/08-release-workflow.md); the design-notes
+index is [docs/README.md](./docs/README.md).
 
 ## What this project is
 
@@ -24,6 +25,41 @@ do not exist) and `FACE_ENABLED`. Keep it that way: the module must remain
 removable, must never move image bytes through the application server, and must
 never store embeddings or face pixels in the main database.
 
+## Commands
+
+The host has **no `go` and no `pnpm`**; both run through Docker, which is also how
+CI runs them. Keep the toolchain versions in step with `go.mod` and
+`web/package.json`.
+
+```bash
+# Go: format, vet, tests (CI also runs them with -race)
+docker run --rm -v "$PWD":/src -w /src golang:1.27-alpine \
+  sh -c 'gofmt -w cmd internal && go vet ./... && go test ./...'
+
+# Frontend: type-check and production build
+docker run --rm -e CI=true -v "$PWD/web":/src -w /src node:22-alpine \
+  sh -c 'corepack enable && corepack prepare pnpm@10.28.2 --activate && pnpm install --frozen-lockfile && pnpm build'
+
+# Frontend unit tests (vitest). CI does NOT run these — run them yourself
+docker run --rm -v "$PWD/web":/src -w /src node:22-alpine \
+  sh -c 'corepack enable && corepack prepare pnpm@10.28.2 --activate && pnpm install --frozen-lockfile && pnpm test'
+
+# Run the app locally (needs a bucket; development mode accepts plain HTTP)
+cp .env.example .env    # fill in S3 credentials and both passphrases
+APP_ENV=development docker compose up -d --build
+```
+
+After the first start, write the storage CORS rule once, as an admin:
+
+```bash
+curl -X PUT http://localhost:8080/api/v1/storage/cors \
+  -H 'Content-Type: application/json' -H 'Origin: http://localhost:8080' \
+  --cookie 'cg_session=<admin session>' -d '{}'
+```
+
+Images are published and shipped with `scripts/quick-ship.sh`; read
+[docs/08-release-workflow.md](./docs/08-release-workflow.md) before using it.
+
 ## The one invariant that matters
 
 **Photos never pass through the application server.** Browsers upload directly to
@@ -34,26 +70,6 @@ objects; originals stay byte-identical.
 
 Any change touching originals, object keys, or signing needs a note in the commit
 about what happens on failure.
-
-## Hard constraints on this machine
-
-| | |
-| --- | --- |
-| No `go` or `pnpm` on the host | Run both through Docker; see the runbook |
-| `web/node_modules` is broken | `/tmp` copy + container, do not run `pnpm` in the repo |
-| `gh` lives in `~/.local/bin` | `export PATH="$HOME/.local/bin:$PATH"` |
-| Port 8080 is taken | The local app runs on **8090** |
-| Local instance uses real credentials | `.env` is gitignored; never commit it |
-
-## Before you say a change works
-
-- `gofmt -w cmd internal`, then `go vet ./...` and `go test ./...`.
-- `pnpm build` (strict TypeScript: unused locals and imports fail the build) and
-  `pnpm test`. **CI does not run the frontend tests** — run them yourself.
-- If the change has any runtime behaviour, actually start the app and use it.
-  A passing build has already hidden a total feature failure here once: the HEIC
-  decoder compiled and downloaded fine, but `script-src 'self'` blocked
-  `WebAssembly.instantiate` and decoding failed only in the browser.
 
 ## Invariants that are easy to break
 
@@ -90,10 +106,12 @@ so do not use them for authorization.
 and burst group ids are minted by the main server; the worker may only claim them.
 Every AI write carries `origin='ai'` and may only overwrite rows with
 `locked=0`. Human decisions (naming, merges, rejecting a match, choosing a
-better burst frame) live in the main database and are never rolled back by a
-re-run. See `docs/11-ai-analysis.md` before touching any of these tables.
+better burst frame, marking a cluster as a passer-by) live in the main database
+and are never rolled back by a re-run; `suspect_by` records who made the call,
+and the worker must skip any row where it says `user`. See
+`docs/11-ai-analysis.md` before touching any of these tables.
 
-## Where things live
+## Repository layout
 
 | Path | Responsibility |
 | --- | --- |
@@ -116,6 +134,31 @@ Design notes explain the trade-offs and the approaches that were rejected. Read
 the relevant one before reworking an area, so a settled decision is not reopened
 by accident.
 
+## Definition of done
+
+Before saying a change works:
+
+- `gofmt` clean, `go vet`, `go test` — all three, as in Commands above.
+- `pnpm build` (strict TypeScript: unused locals and unused imports fail it) and
+  `pnpm test`. CI runs only the build, so **the vitest suite is your job**.
+- If the change has runtime behaviour, start the app and use it. A passing build
+  has already hidden a total feature failure here once: the HEIC decoder
+  compiled and downloaded fine, but `script-src 'self'` blocked
+  `WebAssembly.instantiate` and decoding failed only in the browser.
+
+## Local environment notes
+
+These describe the development machine, not the product.
+
+| | |
+| --- | --- |
+| No `go` or `pnpm` on the host | Run both through Docker; commands are above |
+| `web/node_modules` is broken | `/tmp` copy + container, do not run `pnpm` in the repo |
+| `gh` lives in `~/.local/bin` | `export PATH="$HOME/.local/bin:$PATH"` |
+| Port 8080 is taken | The local app runs on **8090** |
+| Local instance uses real credentials | `.env` is gitignored; never commit it |
+| SQLite runs in WAL mode | Reading a copied `gallery.db` returns stale data; mount the data volume instead |
+
 ## Working style
 
 - One concern per commit, Conventional Commits, explain **why** in the body.
@@ -124,3 +167,5 @@ by accident.
   to stay correct.
 - When a verification step cannot be done (no browser, no bucket), say so
   explicitly instead of implying it passed.
+- Do not add a second source of truth for a decision that already lives in the
+  database — write a migration and a test instead.
