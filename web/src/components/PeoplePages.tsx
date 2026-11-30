@@ -382,9 +382,9 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  // Sweeping across the grid adds without ever removing, so a drag over a row
-  // cannot unselect the frames it already passed.
-  const selectAdd = (id: string) => setSelected(previous => (previous.has(id) ? previous : new Set(previous).add(id)));
+  // Sweeping reports the whole range it means, so this replaces the selection
+  // rather than adding to it: dragging back has to shorten the block.
+  const selectRange = (ids: string[]) => setSelected(new Set(ids));
   const selectMany = (ids: string[], on: boolean) => setSelected(previous => {
     const next = new Set(previous);
     for (const id of ids) { if (on) next.add(id); else next.delete(id); }
@@ -493,7 +493,7 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
       ? <Empty icon={<Users className="w-8 h-8" />} title={t('people.emptyTitle')}
         description={hiddenPhotos.length > 0 ? t('people.allHidden') : t('people.noPhotos')} />
       : <PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected}
-        onSelect={select} onSelectAdd={selectAdd} onSelectMany={selectMany} onStartSelection={startSelection}
+        onSelect={select} onSelectRange={selectRange} onSelectMany={selectMany} onStartSelection={startSelection}
         onOpen={index => setViewer(index)}
         onSetCover={useAsCover} coverLabel={t('people.setCover')}
         uncertain={uncertain}

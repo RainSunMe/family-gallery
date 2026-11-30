@@ -17,15 +17,16 @@ const burstStyles = `
   .photo-unsure{position:absolute;left:6px;bottom:6px;z-index:2;padding:2px 6px;border-radius:999px;font-size:10px;line-height:1.6;background:rgba(255,255,255,.86);color:#7c5a1e;border:1px solid #ffffffcc;backdrop-filter:blur(8px)}
 `;
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectAdd, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest, onNotThisPerson, onMoveToPerson, onHide, uncertain }: {
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectRange, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest, onNotThisPerson, onMoveToPerson, onHide, uncertain }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
   onSelect: (id: string) => void;
   /**
-   * Adds an id without toggling it. Used by the drag gesture: sliding over a
-   * selected tile must not unselect it, or a sweep across a row would leave
-   * every other photo behind.
+   * Receives the complete selection while a drag gesture is running: everything
+   * that was selected before the gesture, plus the contiguous block between the
+   * tile it started on and the tile under the finger. It is the whole set, not a
+   * delta, so dragging back shrinks the block again.
    */
-  onSelectAdd?: (id: string) => void;
+  onSelectRange?: (ids: string[]) => void;
   /** Select or clear a whole day at once. */
   onSelectMany?: (ids: string[], select: boolean) => void;
   onStartSelection: (id: string) => void; onOpen: (index: number) => void;
@@ -55,12 +56,28 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   // selecting" and nothing else, so it must not fall through to the context
   // menu that follows the pointerdown on mobile browsers.
   const input = useRef<'mouse' | 'touch'>('mouse');
-  // A long press followed by a drag selects everything the finger crosses. This
-  // is the one gesture a phone user already knows from the system photo picker,
-  // and without it selecting twenty frames means twenty taps.
-  const sweep = useRef<{ active: boolean; seen: Set<string> }>({ active: false, seen: new Set() });
+  // A long press followed by a drag selects a range, the way the system photo
+  // picker does: the block between the tile the gesture started on and the tile
+  // under the finger, in grid order. Crossing one photo at a time would make a
+  // sweep across a gap silently skip a column, and it could never express "all
+  // of these" — which is what a person is actually saying.
+  const sweep = useRef<{ active: boolean; x: number; y: number; frame: number }>({ active: false, x: 0, y: 0, frame: 0 });
+  // What was selected before the gesture, so extending and shrinking the block
+  // both work from the same baseline.
+  const rangeBase = useRef<Set<string>>(new Set());
+  const anchor = useRef(-1);
   const [sweeping, setSweeping] = useState(false);
   const contextPhoto = context ? photos[context.index] : null;
+  // These are read from animation-frame callbacks that outlive the render they
+  // were created in, so they go through refs rather than closures.
+  const rangeFn = useRef(onSelectRange);
+  rangeFn.current = onSelectRange;
+  const idOfIndex = useRef<string[]>([]);
+  idOfIndex.current = photos.map(photo => photo.id);
+  const indexOfID = useRef<Map<string, number>>(new Map());
+  indexOfID.current = new Map(photos.map((photo, index) => [photo.id, index]));
+  const wasSelecting = useRef(selecting);
+  wasSelecting.current = selecting;
   // Whether a tile has any actions behind a right click. It decides the
   // accessible name too: a tile that opens a menu must not announce itself as a
   // plain link.
@@ -85,19 +102,67 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
     window.addEventListener('touchmove', block, { passive: false });
     return () => window.removeEventListener('touchmove', block);
   }, []);
-  // The tile under the finger, found by hit-testing the point: with a touch
-  // pointer the events keep arriving at the tile the gesture started on, so the
-  // element itself says nothing about where the finger is now.
-  const sweepTo = (x: number, y: number) => {
-    if (!sweep.current.active || !onSelectAdd) return;
-    const id = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-photo-id]')?.dataset.photoId;
-    if (!id || sweep.current.seen.has(id)) return;
-    sweep.current.seen.add(id);
-    onSelectAdd(id);
+  // The tile under a point. With a touch pointer the events keep arriving at the
+  // tile the gesture started on, so the element itself says nothing about where
+  // the finger is now; and near an edge the point is over the floating bar or
+  // the top bar, so the probe walks inward until it finds a photograph.
+  const tileIndexAt = (x: number, y: number) => {
+    const inward = y > window.innerHeight / 2 ? -26 : 26;
+    for (let step = 0; step <= 3; step += 1) {
+      const probe = Math.min(Math.max(4, y + inward * step), window.innerHeight - 4);
+      const id = document.elementFromPoint(x, probe)?.closest<HTMLElement>('[data-photo-id]')?.dataset.photoId;
+      if (id !== undefined) {
+        const found = indexOfID.current.get(id);
+        if (found !== undefined) return found;
+      }
+    }
+    return -1;
+  };
+  // The block is recomputed from scratch on every move, which is what makes
+  // dragging back shrink it instead of only ever adding.
+  const applyRange = (to: number) => {
+    if (anchor.current < 0 || to < 0) return;
+    const low = Math.min(anchor.current, to);
+    const high = Math.max(anchor.current, to);
+    const ids = new Set(rangeBase.current);
+    for (let index = low; index <= high; index += 1) {
+      const id = idOfIndex.current[index];
+      if (id) ids.add(id);
+    }
+    rangeFn.current?.([...ids]);
+  };
+  // Holding a finger near an edge scrolls the page, which is the only way to
+  // reach the next screenful during a drag: the touchmove preventDefault that
+  // keeps the grid still also takes the browser's own scrolling away.
+  const scrollWhileSweeping = () => {
+    const state = sweep.current;
+    if (!state.active) return;
+    const edge = 96;
+    const top = edge;
+    const bottom = window.innerHeight - edge;
+    let delta = 0;
+    if (state.y < top) delta = -Math.ceil(((top - state.y) / edge) * 22);
+    else if (state.y > bottom) delta = Math.ceil(((state.y - bottom) / edge) * 22);
+    if (delta) {
+      window.scrollBy(0, delta);
+      // The finger has not moved but the content under it has, so the block has
+      // to be recomputed against the same point.
+      applyRange(tileIndexAt(state.x, state.y));
+    }
+    state.frame = window.requestAnimationFrame(scrollWhileSweeping);
+  };
+  const beginSweep = (index: number) => {
+    rangeBase.current = wasSelecting.current ? new Set(selected) : new Set();
+    anchor.current = index;
+    sweep.current = { active: true, x: 0, y: 0, frame: 0 };
+    setSweeping(true);
+    sweep.current.frame = window.requestAnimationFrame(scrollWhileSweeping);
   };
   const endSweep = () => {
     if (!sweep.current.active) return;
-    sweep.current = { active: false, seen: new Set() };
+    window.cancelAnimationFrame(sweep.current.frame);
+    sweep.current = { active: false, x: 0, y: 0, frame: 0 };
+    anchor.current = -1;
     setSweeping(false);
   };
 
@@ -135,15 +200,21 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
           if (navigator.vibrate) navigator.vibrate(20);
           // On a phone this is the only way into a bulk action: there is no right
           // button, and the actions live in the bar that selection mode owns.
-          onStartSelection(photo.id);
-          if (onSelectAdd) {
-            sweep.current = { active: true, seen: new Set([photo.id]) };
-            setSweeping(true);
-          }
+          // A long press on a page that is already selecting must not throw the
+          // current selection away, or beginning a range would erase what the
+          // person had picked by hand.
+          if (!wasSelecting.current) onStartSelection(photo.id);
+          beginSweep(index);
+          applyRange(index);
         }, 480);
       }}
       onPointerMove={event => {
-        if (sweep.current.active) { sweepTo(event.clientX, event.clientY); return; }
+        if (sweep.current.active) {
+          sweep.current.x = event.clientX;
+          sweep.current.y = event.clientY;
+          applyRange(tileIndexAt(event.clientX, event.clientY));
+          return;
+        }
         if (Math.hypot(event.clientX - longPress.current.x, event.clientY - longPress.current.y) > 10) clearTimeout(longPress.current.timer);
       }}
       onPointerUp={() => { clearTimeout(longPress.current.timer); endSweep(); }}
