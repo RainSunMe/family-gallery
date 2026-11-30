@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { X, Info, CheckCircle2, Aperture, LoaderCircle, ChevronDown, Check } from 'lucide-react';
 import { useSite } from '../lib/site';
 import { currentLocale, translate } from '../lib/i18n';
+import { useBackDismiss } from '../lib/back';
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   const site = useSite();
@@ -66,6 +67,10 @@ export function Dialog({ title, description, children, onClose, wide = false }: 
   };
   const closeRefLatest = useRef(requestClose);
   closeRefLatest.current = requestClose;
+  // A dialog is not a route, so the back gesture would otherwise leave the page
+  // with the sheet still on screen. One history entry per sheet gives the gesture
+  // something to consume and turns it into a dismissal.
+  useBackDismiss(true, () => closeRefLatest.current());
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;

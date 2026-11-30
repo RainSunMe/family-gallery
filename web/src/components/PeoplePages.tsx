@@ -8,6 +8,7 @@ import {
   type Person, type Photo,
 } from '../lib/api';
 import { useT } from '../lib/i18n';
+import { useBackDismiss } from '../lib/back';
 import { Empty, Loading, Dialog } from './ui';
 import { PageHeading } from './LibraryPages';
 import { useHeaderBack, useHeaderMore, useHeaderNoCreate, usePageTitleScroll } from './HeaderTitleContext';
@@ -381,11 +382,17 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
+  // Sweeping across the grid adds without ever removing, so a drag over a row
+  // cannot unselect the frames it already passed.
+  const selectAdd = (id: string) => setSelected(previous => (previous.has(id) ? previous : new Set(previous).add(id)));
   const selectMany = (ids: string[], on: boolean) => setSelected(previous => {
     const next = new Set(previous);
     for (const id of ids) { if (on) next.add(id); else next.delete(id); }
     return next;
   });
+  // The back gesture leaves selection mode on a phone. Without this the bar stayed
+  // on screen after the person had already navigated away from the page.
+  useBackDismiss(selecting, finishSelection);
   // Escape has to leave selection mode: the bar replaces the dock, and a person
   // who does not notice the small X otherwise feels stuck on the page.
   useEffect(() => {
@@ -416,10 +423,12 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
       // The photo is no longer this person's, so leaving the viewer open would
       // show a picture that has just been removed from the set behind it.
       setViewer(null);
-      setSelected(new Set());
       await refreshPerson();
       onToast(t('people.photoRejected'));
     } catch { onToast(t('people.failed')); }
+    // The work is over either way: a failed request must not strand the page in
+    // selection mode with nothing selected.
+    finally { finishSelection(); }
   };
 
   // "This is them, but do not show it again." The link stays a link, so the
@@ -429,10 +438,10 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     try {
       await setPersonPhotosState(personID, ids, 'hidden');
       setViewer(null);
-      finishSelection();
       await refreshPerson();
       onToast(t('people.photosHidden', { count: ids.length }));
     } catch { onToast(t('people.failed')); }
+    finally { finishSelection(); }
   };
 
   // Restoring hands the pair back to the automated pass rather than confirming
@@ -449,10 +458,10 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     try {
       await movePersonPhotos(personID, targets.map(photo => photo.id), to);
       setViewer(null);
-      finishSelection();
       await refreshPerson();
       onToast(t('people.photoMoved'));
     } catch { onToast(t('people.failed')); }
+    finally { finishSelection(); }
   };
 
   const markAsStranger = async () => {
@@ -476,20 +485,15 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
       <h1 className="page-title">{person?.label || t('people.unlabeled')}<span className="text-accent">.</span></h1>
       <p className="page-description">{person ? t('people.photoCount', { count: person.photo_count }) : ''}</p>
     </div></div>
-    {/* Selecting swaps the count for the selection header, exactly as it does in
-        an album: the same gesture, the same bar, one set of habits. */}
-    {selecting && <div className="flex items-center gap-3 mb-6 -mt-3">
-      <button className="icon-btn -ml-2" onClick={finishSelection} aria-label={t('photos.cancelSelection')}><X className="icon" /></button>
-      <strong className="text-[15px] font-medium">{selected.size ? t('photos.selected', { count: selected.size }) : t('photos.select')}</strong>
-      <button className="ml-auto text-xs text-accent" onClick={() => setSelected(selected.size === photos.length ? new Set() : new Set(photos.map(photo => photo.id)))}>
-        {selected.size === photos.length && photos.length > 0 ? t('photos.deselectAll') : t('photos.selectAll')}
-      </button>
-    </div>}
+    {/* The selection header that used to sit here scrolled away with the grid,
+        which is the opposite of what a selection needs: the count and the way out
+        are consulted while looking at photos two screens down. Both moved into
+        the floating bar, which never scrolls. */}
     {isLoading ? <Loading /> : photos.length === 0
       ? <Empty icon={<Users className="w-8 h-8" />} title={t('people.emptyTitle')}
         description={hiddenPhotos.length > 0 ? t('people.allHidden') : t('people.noPhotos')} />
       : <PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected}
-        onSelect={select} onSelectMany={selectMany} onStartSelection={startSelection}
+        onSelect={select} onSelectAdd={selectAdd} onSelectMany={selectMany} onStartSelection={startSelection}
         onOpen={index => setViewer(index)}
         onSetCover={useAsCover} coverLabel={t('people.setCover')}
         uncertain={uncertain}
@@ -503,15 +507,14 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
       </button>
     </div>}
 
-    {/* The bar a selection acts through. A portrait is one photograph, so the
-        cover action greys out instead of vanishing; the width of a bar that
-        grows and shrinks under a thumb is worse than a dimmed icon. */}
-    {selecting && <PhotoActionBar actions={[
+    {selecting && <PhotoActionBar summary={t('photos.selected', { count: selected.size })} actions={[
+      { key: 'cancel', label: t('photos.cancelSelection'), icon: X, onClick: finishSelection },
       { key: 'cover', label: t('people.setCover'), icon: UserRound, disabled: selected.size !== 1,
         onClick: () => {
           const [id] = [...selected];
           const photo = photos.find(item => item.id === id);
-          if (photo) void useAsCover(photo).then(finishSelection);
+          if (!photo) { finishSelection(); return; }
+          void useAsCover(photo).finally(finishSelection);
         } },
       { key: 'other', label: t('people.other'), icon: UserRoundCheck, disabled: !selected.size,
         onClick: () => setMoving(photos.filter(photo => selected.has(photo.id))) },

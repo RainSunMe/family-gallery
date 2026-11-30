@@ -63,6 +63,11 @@ button,a,input,select,textarea{outline-offset:3px}
 .photo-actions button:disabled{opacity:.4;cursor:default}
 .photo-actions button.danger{color:#a25142}
 .photo-actions .icon{width:22px;height:22px;stroke-width:1.7}
+/* The count and the selected state live in the bar, not in the page header:
+   the header scrolls away, and a selection that spans two screens would lose
+   its number and its way out exactly when they are needed. */
+.photo-actions-summary{padding:0 10px 0 8px;font-size:12px;font-weight:500;color:var(--color-secondary);white-space:nowrap;font-variant-numeric:tabular-nums}
+.photo-actions.is-dark .photo-actions-summary{color:#ffffffb0}
 /* Apple vibrancy material (UIKit's dark "thin" blur, what a UIToolbar or a
    Music mini-player sits on). Apple does not paint a sheen: it smears whatever
    is behind into a uniform wash with a very large blur, then lays a flat
@@ -236,6 +241,10 @@ select.field option{background:var(--color-surface);color:var(--color-ink);paddi
    claimed by the browser/WeChat image menu. Pointer events stay on: the tap and
    the long-press bubble up to the tile button, which is where selection lives. */
 .photo-shield{position:absolute;inset:0;z-index:1;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+/* A sweep runs while the finger is down: the grid must not pan under it, and
+   the tiles it crosses must not flash a hover state. */
+.is-sweeping .photo-grid{touch-action:none}
+.is-sweeping .photo-tile:hover>img{filter:none}
 .photo-tile>span.photo-fallback{position:absolute;inset:0;display:grid;place-items:center;background:var(--color-soft);color:var(--color-muted)}
 .photo-tile:hover>img{filter:brightness(.92)}
 .selecting .photo-tile:hover>img{filter:none}

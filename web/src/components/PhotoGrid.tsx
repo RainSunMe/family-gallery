@@ -17,9 +17,15 @@ const burstStyles = `
   .photo-unsure{position:absolute;left:6px;bottom:6px;z-index:2;padding:2px 6px;border-radius:999px;font-size:10px;line-height:1.6;background:rgba(255,255,255,.86);color:#7c5a1e;border:1px solid #ffffffcc;backdrop-filter:blur(8px)}
 `;
 
-export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest, onNotThisPerson, onMoveToPerson, onHide, uncertain }: {
+export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelectAdd, onSelectMany, onStartSelection, onOpen, onSetCover, coverLabel, onTrash, onSetBurstBest, onNotThisPerson, onMoveToPerson, onHide, uncertain }: {
   photos: Photo[]; urls: Record<string, string>; selecting: boolean; selected: Set<string>;
   onSelect: (id: string) => void;
+  /**
+   * Adds an id without toggling it. Used by the drag gesture: sliding over a
+   * selected tile must not unselect it, or a sweep across a row would leave
+   * every other photo behind.
+   */
+  onSelectAdd?: (id: string) => void;
   /** Select or clear a whole day at once. */
   onSelectMany?: (ids: string[], select: boolean) => void;
   onStartSelection: (id: string) => void; onOpen: (index: number) => void;
@@ -49,6 +55,11 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   // selecting" and nothing else, so it must not fall through to the context
   // menu that follows the pointerdown on mobile browsers.
   const input = useRef<'mouse' | 'touch'>('mouse');
+  // A long press followed by a drag selects everything the finger crosses. This
+  // is the one gesture a phone user already knows from the system photo picker,
+  // and without it selecting twenty frames means twenty taps.
+  const sweep = useRef<{ active: boolean; seen: Set<string> }>({ active: false, seen: new Set() });
+  const [sweeping, setSweeping] = useState(false);
   const contextPhoto = context ? photos[context.index] : null;
   // Whether a tile has any actions behind a right click. It decides the
   // accessible name too: a tile that opens a menu must not announce itself as a
@@ -65,6 +76,30 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
     return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('resize', close); window.removeEventListener('keydown', keyboard); };
   }, [context]);
   useEffect(() => () => window.clearTimeout(longPress.current.timer), []);
+  // While a sweep is running the page must not scroll under the finger. The
+  // listener is registered unconditionally and gated on the ref: registering it
+  // when the gesture starts would be a frame too late, and the browser would
+  // have already claimed the movement for panning.
+  useEffect(() => {
+    const block = (event: TouchEvent) => { if (sweep.current.active && event.cancelable) event.preventDefault(); };
+    window.addEventListener('touchmove', block, { passive: false });
+    return () => window.removeEventListener('touchmove', block);
+  }, []);
+  // The tile under the finger, found by hit-testing the point: with a touch
+  // pointer the events keep arriving at the tile the gesture started on, so the
+  // element itself says nothing about where the finger is now.
+  const sweepTo = (x: number, y: number) => {
+    if (!sweep.current.active || !onSelectAdd) return;
+    const id = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-photo-id]')?.dataset.photoId;
+    if (!id || sweep.current.seen.has(id)) return;
+    sweep.current.seen.add(id);
+    onSelectAdd(id);
+  };
+  const endSweep = () => {
+    if (!sweep.current.active) return;
+    sweep.current = { active: false, seen: new Set() };
+    setSweeping(false);
+  };
 
   const openContext = (x: number, y: number, index: number) => {
     window.clearTimeout(longPress.current.timer);
@@ -75,7 +110,7 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
   };
   const groups = new Map<string, { photo: Photo; index: number }[]>();
   photos.forEach((photo, index) => { const date = formatDate(photo.taken_at); if (!groups.has(date)) groups.set(date, []); groups.get(date)!.push({ photo, index }); });
-  return <div className={selecting ? 'selecting' : ''}><style>{burstStyles}</style>{[...groups.entries()].map(([date, items]) => {
+  return <div className={`${selecting ? 'selecting' : ''} ${sweeping ? 'is-sweeping' : ''}`}><style>{burstStyles}</style>{[...groups.entries()].map(([date, items]) => {
     // A day header doubles as a bulk toggle while selecting. It only appears in
     // selection mode: outside it there is nothing for it to act on, and the row
     // has to stay quiet enough to read as a date.
@@ -87,7 +122,7 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
           <CheckSquare2 className="w-3.5 h-3.5" />{allSelected ? t('grid.deselectDay') : t('grid.selectDay')}
         </button>}
       </h2>
-      <div className="photo-grid">{items.map(({ photo, index }) => <button key={photo.id} className={`photo-tile ${selected.has(photo.id) ? 'selected' : ''}`}
+      <div className="photo-grid">{items.map(({ photo, index }) => <button key={photo.id} data-photo-id={photo.id} className={`photo-tile ${selected.has(photo.id) ? 'selected' : ''}`}
       onClick={() => { if (longPress.current.fired) { longPress.current.fired = false; return; } if (selecting) onSelect(photo.id); else onOpen(index); }}
       onContextMenu={event => { event.preventDefault(); if (input.current !== 'mouse') return; openContext(event.clientX, event.clientY, index); }}
       onPointerDown={event => {
@@ -101,11 +136,18 @@ export function PhotoGrid({ photos, urls, selecting, selected, onSelect, onSelec
           // On a phone this is the only way into a bulk action: there is no right
           // button, and the actions live in the bar that selection mode owns.
           onStartSelection(photo.id);
+          if (onSelectAdd) {
+            sweep.current = { active: true, seen: new Set([photo.id]) };
+            setSweeping(true);
+          }
         }, 480);
       }}
-      onPointerMove={event => { if (Math.hypot(event.clientX - longPress.current.x, event.clientY - longPress.current.y) > 10) clearTimeout(longPress.current.timer); }}
-      onPointerUp={() => clearTimeout(longPress.current.timer)}
-      onPointerCancel={() => clearTimeout(longPress.current.timer)}
+      onPointerMove={event => {
+        if (sweep.current.active) { sweepTo(event.clientX, event.clientY); return; }
+        if (Math.hypot(event.clientX - longPress.current.x, event.clientY - longPress.current.y) > 10) clearTimeout(longPress.current.timer);
+      }}
+      onPointerUp={() => { clearTimeout(longPress.current.timer); endSweep(); }}
+      onPointerCancel={() => { clearTimeout(longPress.current.timer); endSweep(); }}
       aria-label={t(hasMenu ? 'grid.ariaPhotoMenu' : 'grid.ariaPhoto', { action: selecting ? t('grid.actionSelect') : t('grid.actionView'), name: photo.name })}
       aria-pressed={selecting ? selected.has(photo.id) : undefined}>
       {urls[photo.id] ? <img src={urls[photo.id]} alt={photo.name} loading="lazy" draggable={false} /> : <span className="photo-fallback"><ImageOff className="icon" /></span>}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, CalendarRange, ChevronDown, FolderPlus, Heart, Image, Images, Link2, LoaderCircle, Package, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, CalendarRange, CheckSquare2, ChevronDown, FolderPlus, Heart, Image, Images, Link2, LoaderCircle, Package, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Album, DownloadJob, Photo, PhotoPage } from '../lib/api';
@@ -10,6 +10,7 @@ import { useLocale, useT } from '../lib/i18n';
 import { usePageTitleScroll, useHeaderBack, useHeaderDownload, useHeaderShare, useHeaderMore } from './HeaderTitleContext';
 import { PhotoGrid, PhotoViewer } from './PhotoGrid';
 import { PhotoActionBar } from './PhotoActionBar';
+import { useBackDismiss } from '../lib/back';
 
 // Compacts two capture timestamps into one readable range. Photos are stored in
 // UTC; dates are rendered in the visitor's own time zone, so "same day" is
@@ -153,6 +154,9 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
   const targetAlbum = albumID || album?.id || '';
   const takenRange = album ? formatTakenRange(album.taken_from, album.taken_to, locale) : '';
   const select = (id: string) => setSelected(previous => { const next = new Set(previous); next.has(id) ? next.delete(id) : next.add(id); return next; });
+  // Drag-select adds without toggling: a sweep that crosses a selected tile has
+  // to leave it selected, or every other frame of a row comes out unselected.
+  const selectAdd = (id: string) => setSelected(previous => (previous.has(id) ? previous : new Set(previous).add(id)));
   // A whole day at once: ``select`` toggles individual tiles, which cannot express
   // "these twenty, and only these" without calling it in a loop that re-renders
   // once per tile.
@@ -163,6 +167,10 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
   });
   const startSelection = (id: string) => { setSelecting(true); setSelected(new Set([id])); };
   const finishSelection = () => { setSelecting(false); setSelected(new Set()); };
+  // On a phone the back gesture leaves selection mode instead of leaving the
+  // album, which is what the gesture means while a bar is covering the dock.
+  useBackDismiss(selecting, finishSelection);
+  const allSelected = photos.length > 0 && selected.size === photos.length;
   const setCover = async (photo: Photo) => {
     if (!albumID) return;
     try {
@@ -192,20 +200,22 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
   };
   return <div className="page">
     <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}><h1 className="page-title">{album?.name || t('photos.title')}<span className="text-accent">.</span></h1><p className="page-description">{album?.description || t('photos.description')}</p></div></div>
-    {/* Selecting swaps the album meta row for a selection header: the count,
-        select-all and the way out sit where the eye already is, and the actions
-        themselves moved to the bottom bar where a thumb can reach them. */}
-    {selecting ? <div className="flex items-center gap-3 mb-6 -mt-3">
-      <button className="icon-btn -ml-2" onClick={finishSelection} aria-label={t('photos.cancelSelection')}><X className="icon" /></button>
-      <strong className="text-[15px] font-medium">{selected.size ? t('photos.selected', { count: selected.size }) : t('photos.select')}</strong>
-      <button className="ml-auto text-xs text-accent" onClick={() => setSelected(selected.size === photos.length ? new Set() : new Set(photos.map(photo => photo.id)))}>{selected.size === photos.length && photos.length > 0 ? t('photos.deselectAll') : t('photos.selectAll')}</button>
-    </div> : album && <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted mb-6 -mt-3"><span className="inline-flex items-center gap-1.5"><Image className="w-3.5 h-3.5" />{t('photos.count', { count: album.photo_count })}</span>{takenRange && <span className="inline-flex items-center gap-1.5" title={t('photos.takenRange', { range: takenRange })}><CalendarRange className="w-3.5 h-3.5" />{takenRange}</span>}<span className="inline-flex items-center gap-1.5"><Link2 className="w-3.5 h-3.5" />{guestToken ? t('photos.guest') : album.shared ? t('albums.shared') : t('albums.private')}</span></div>}
+    {/* Selecting no longer swaps the meta row for a header row. That header
+        scrolled away with the grid, so the way out and the count disappeared
+        exactly while a person was scrolling to pick more photos. Both now live in
+        the floating bar below, which does not move. */}
+    {!selecting && album && <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted mb-6 -mt-3"><span className="inline-flex items-center gap-1.5"><Image className="w-3.5 h-3.5" />{t('photos.count', { count: album.photo_count })}</span>{takenRange && <span className="inline-flex items-center gap-1.5" title={t('photos.takenRange', { range: takenRange })}><CalendarRange className="w-3.5 h-3.5" />{takenRange}</span>}<span className="inline-flex items-center gap-1.5"><Link2 className="w-3.5 h-3.5" />{guestToken ? t('photos.guest') : album.shared ? t('albums.shared') : t('albums.private')}</span></div>}
     {hasBursts && <div className="inline-flex items-center gap-1 p-1 mb-5 -mt-1 rounded-[11px] border border-line bg-soft text-[12px]" role="group" aria-label={t('grid.burstViews')}>
       {([['all', 'grid.burstViewAll'], ['best', 'grid.burstViewBest'], ['dropped', 'grid.burstViewDropped']] as const).map(([key, label]) => <button key={key} type="button" onClick={() => setView(key)} aria-pressed={view === key}
         className={`px-3 py-1.5 rounded-[8px] transition-colors ${view === key ? 'bg-surface text-ink shadow-sm' : 'text-secondary hover:text-ink'}`}>{t(label)}</button>)}
     </div>}
-    {isLoading ? <Loading rows={2} /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('photos.loadError')} description={error.message} action={<button className="btn btn-secondary" onClick={() => refetch()}>{t('common.retry')}</button>} /> : photos.length ? <><PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected} onSelect={select} onSelectMany={selectMany} onStartSelection={startSelection} onOpen={setViewer} onSetCover={canSetCover && albumID ? setCover : undefined} onSetBurstBest={hasBursts ? promoteBest : undefined} onTrash={canTrash ? photo => onTrash?.([photo.id]) : undefined} />{hasNextPage && <div ref={moreRef} className="flex justify-center mt-8"><button className="btn btn-secondary" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>{isFetchingNextPage ? <LoaderCircle className="icon animate-spin" /> : <ChevronDown className="icon" />}{isFetchingNextPage ? t('photos.loadingMore') : t('photos.loadMore')}</button></div>}</> : <Empty icon={<Image className="w-8 h-8" />} title={t('photos.emptyTitle')} description={albumID ? t('photos.emptyAlbum') : t('photos.emptyAll')} action={onUpload && <button className="btn btn-secondary" onClick={onUpload}><ArrowUpFromLine className="icon" />{t('photos.chooseUpload')}</button>} />}
-    {selecting && <PhotoActionBar actions={[
+    {isLoading ? <Loading rows={2} /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('photos.loadError')} description={error.message} action={<button className="btn btn-secondary" onClick={() => refetch()}>{t('common.retry')}</button>} /> : photos.length ? <><PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected} onSelect={select} onSelectAdd={selectAdd} onSelectMany={selectMany} onStartSelection={startSelection} onOpen={setViewer} onSetCover={canSetCover && albumID ? setCover : undefined} onSetBurstBest={hasBursts ? promoteBest : undefined} onTrash={canTrash ? photo => onTrash?.([photo.id]) : undefined} />{hasNextPage && <div ref={moreRef} className="flex justify-center mt-8"><button className="btn btn-secondary" onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>{isFetchingNextPage ? <LoaderCircle className="icon animate-spin" /> : <ChevronDown className="icon" />}{isFetchingNextPage ? t('photos.loadingMore') : t('photos.loadMore')}</button></div>}</> : <Empty icon={<Image className="w-8 h-8" />} title={t('photos.emptyTitle')} description={albumID ? t('photos.emptyAlbum') : t('photos.emptyAll')} action={onUpload && <button className="btn btn-secondary" onClick={onUpload}><ArrowUpFromLine className="icon" />{t('photos.chooseUpload')}</button>} />}
+    {selecting && <PhotoActionBar summary={t('photos.selected', { count: selected.size })} actions={[
+      // Leaving the mode and taking everything are the two entries a thumb
+      // reaches for first, so they lead. Everything else acts on the selection.
+      { key: 'cancel', label: t('photos.cancelSelection'), icon: X, onClick: finishSelection },
+      { key: 'all', label: allSelected ? t('photos.deselectAll') : t('photos.selectAll'), icon: CheckSquare2,
+        onClick: () => setSelected(allSelected ? new Set() : new Set(photos.map(photo => photo.id))) },
       { key: 'download', label: t('photos.download'), icon: ArrowDownToLine, onClick: () => setDownload(true), disabled: !selected.size },
       // A cover is one photo, so this only ever applies to a single selection —
       // but the button stays in the bar and greys out instead of vanishing.

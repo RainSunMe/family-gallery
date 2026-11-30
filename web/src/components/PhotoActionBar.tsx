@@ -34,11 +34,18 @@ export type PhotoAction = {
  * `variant="dark"` is for the viewer, whose whole surface is dark; the light one
  * follows the theme like the rest of the app.
  */
-export function PhotoActionBar({ actions, variant = 'light', overlay = false }: {
+export function PhotoActionBar({ actions, variant = 'light', overlay = false, summary }: {
   actions: PhotoAction[];
   variant?: 'light' | 'dark';
   /** Rendered inside the photo viewer, which owns the whole screen. */
   overlay?: boolean;
+  /**
+   * Small text on the left of the bar, e.g. the selected count. It belongs here
+   * rather than in the page header because the header scrolls away: a selection
+   * that already spans two screens would otherwise lose both the count and the
+   * way out, which is exactly when a thumb looks for them.
+   */
+  summary?: string;
 }) {
   // While the bar is mounted the dock hides (see index.css). The attribute is
   // removed on unmount, so leaving selection mode always brings the dock back.
@@ -50,6 +57,7 @@ export function PhotoActionBar({ actions, variant = 'light', overlay = false }: 
   if (!actions.length) return null;
   const modifiers = [variant === 'dark' ? 'is-dark' : '', overlay ? 'is-overlay' : ''].filter(Boolean).join(' ');
   return <div className={`photo-actions ${modifiers}`} role="toolbar">
+    {summary && <span className="photo-actions-summary">{summary}</span>}
     {actions.map(action => <button
       key={action.key}
       type="button"

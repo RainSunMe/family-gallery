@@ -5,6 +5,7 @@ import type { Photo } from '../lib/api';
 import { signPhoto } from '../lib/api';
 import { isVideoMime } from '../lib/decode';
 import { useI18n, useT } from '../lib/i18n';
+import { useBackDismiss } from '../lib/back';
 import { PhotoActionBar } from './PhotoActionBar';
 import type { PhotoAction } from './PhotoActionBar';
 
@@ -101,6 +102,10 @@ export function PhotoViewer({ photos, initialIndex, onClose, guestToken = '', on
   }, []);
 
   const openInfo = () => { setSheetDrag(0); setShowInfo(value => !value); };
+  // One history entry for the whole viewer, and back peels the top layer first.
+  // Pushing a second entry for the sheet instead would mean a back gesture
+  // during the open animation could pop the wrong one.
+  useBackDismiss(true, () => { if (showInfo) closeInfo(); else onClose(); });
   const sheetPointerDown = (event: React.PointerEvent<HTMLElement>) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
