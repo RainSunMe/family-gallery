@@ -500,10 +500,11 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 		if state != "confirmed" && state != "rejected" {
 			state = "suggested"
 		}
-		// A rejected or confirmed pair keeps the human's answer: the worker
-		// re-proposing it after a rebuild must not ask the same question twice, and
-		// must not turn an explicit confirmation back into a suggestion. Only a
-		// `suggested` row may be overwritten by a later automated pass.
+		// A rejected, confirmed or hidden pair keeps the human's answer: the worker
+		// re-proposing it after a rebuild must not ask the same question twice, must
+		// not turn an explicit confirmation back into a suggestion, and must not
+		// resurface a photograph the person chose not to look at. Only a `suggested`
+		// row may be overwritten by a later automated pass.
 		res, err := tx.ExecContext(r.Context(), `INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,frontal,cover_score,locked,updated_at)
 		 SELECT ?,?,'ai',?,?,?,?,?,0,?
 		 WHERE EXISTS(SELECT 1 FROM photos WHERE id=?)
@@ -511,7 +512,7 @@ func (a *API) integrationResults(w http.ResponseWriter, r *http.Request) {
 		 ON CONFLICT(photo_id,person_id) DO UPDATE SET
 		   score=excluded.score,bbox=excluded.bbox,
 		   frontal=excluded.frontal,cover_score=excluded.cover_score,
-		   state=CASE WHEN photo_people.state IN ('rejected','confirmed') THEN photo_people.state ELSE excluded.state END,
+		   state=CASE WHEN photo_people.state IN ('rejected','confirmed','hidden') THEN photo_people.state ELSE excluded.state END,
 		   updated_at=excluded.updated_at
 		 WHERE photo_people.locked=0`,
 			item.PhotoID, item.PersonID, state, item.Score, strings.TrimSpace(item.BBox),

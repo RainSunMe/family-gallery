@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +16,9 @@ import (
 func personPhotoRouter(api *API) http.Handler {
 	router := chi.NewRouter()
 	router.Get("/people/{personID}/links", api.personLinks)
+	router.Put("/people/{personID}/photos", api.setPersonPhotosState)
 	router.Put("/people/{personID}/photos/{photoID}", api.setPersonLinkState)
+	router.Post("/people/{personID}/photos/move", api.movePersonPhotos)
 	router.Post("/people/{personID}/photos/{photoID}/move", api.movePersonPhoto)
 	return router
 }
@@ -269,6 +272,199 @@ func TestMovingAPhotoThatArrivedThroughAMerge(t *testing.T) {
 	}
 	if bbox == "" || state != "confirmed" {
 		t.Fatalf("target bbox=%q state=%q, want the source geometry carried over", bbox, state)
+	}
+}
+
+// Hiding is not rejecting. An unflattering but correct photograph has to stay in
+// the person's arithmetic, or the matcher forgets a match it got right and
+// proposes the same face again as a stranger. Only the page stops showing it.
+func TestHidingAPhotoKeepsTheLink(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPerson(t, api, "pe1")
+	seedLink(t, api, "ph1", "pe1", 0.85)
+	before := epochOf(t, api, "pe1")
+
+	recorder := httptest.NewRecorder()
+	personPhotoRouter(api).ServeHTTP(recorder, httptest.NewRequest(
+		http.MethodPut, "/people/pe1/photos/ph1", strings.NewReader(`{"state":"hidden"}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var state, origin string
+	var locked int
+	if err := api.db.QueryRow(`SELECT state,origin,locked FROM photo_people WHERE photo_id='ph1' AND person_id='pe1'`).
+		Scan(&state, &origin, &locked); err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if state != "hidden" || origin != "user" || locked != 1 {
+		t.Fatalf("state=%q origin=%q locked=%d", state, origin, locked)
+	}
+	// No epoch bump: the face never left the average, so there is nothing for the
+	// worker to recompute. Bumping would queue a full re-analysis for a decision
+	// that changed no membership at all.
+	if epochOf(t, api, "pe1") != before {
+		t.Fatalf("hiding a photograph marked the person's average stale")
+	}
+}
+
+// Hiding has to hold on every screen that answers "which photographs are this
+// person's": the count on the card, the portrait, and the grid. A photograph
+// that comes back on one of them makes the action look broken.
+func TestHiddenPhotosLeaveThePersonViews(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "shown", "2026-01-01T00:00:01Z")
+	seedPhoto(t, api, "hidden", "2026-01-01T00:00:02Z")
+	seedPerson(t, api, "pe1")
+	seedLink(t, api, "shown", "pe1", 0.90)
+	seedLink(t, api, "hidden", "pe1", 0.95)
+	if _, err := api.db.Exec(`UPDATE photo_people SET state='hidden',locked=1 WHERE photo_id='hidden'`); err != nil {
+		t.Fatalf("hide: %v", err)
+	}
+
+	var count int
+	if err := api.db.QueryRow(`SELECT ` + personPhotoCount + ` FROM people p WHERE p.id='pe1'`).Scan(&count); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	// The count says "this many photographs are this person's". Hiding one does
+	// not change that, so a cluster whose only photograph was hidden does not
+	// look empty — or vanish from the roster for having no photos.
+	if count != 2 {
+		t.Fatalf("photo_count = %d, want 2", count)
+	}
+
+	// The portrait must not be a photograph the page refuses to show, even when
+	// that photograph is the better face.
+	var cover string
+	if err := api.db.QueryRow(`SELECT ` + personCoverExpr + ` FROM people p WHERE p.id='pe1'`).Scan(&cover); err != nil {
+		t.Fatalf("cover: %v", err)
+	}
+	if !strings.HasPrefix(cover, "shown|") {
+		t.Fatalf("cover = %q, want the photograph that is not hidden", cover)
+	}
+
+	clause, args, ok := photoFacetClause(url.Values{"facet": {"people"}, "value": {"pe1"}})
+	if !ok {
+		t.Fatalf("the people facet was rejected")
+	}
+	if got := countPhotos(t, api, clause, args); got != 1 {
+		t.Fatalf("the people view lists %d photos, want 1", got)
+	}
+
+	// Hiding is a filter, so the hidden ones are exactly one query away.
+	clause, args, ok = photoFacetClause(url.Values{"facet": {"people-hidden"}, "value": {"pe1"}})
+	if !ok {
+		t.Fatalf("the hidden facet was rejected")
+	}
+	if got := countPhotos(t, api, clause, args); got != 1 {
+		t.Fatalf("the hidden view lists %d photos, want 1", got)
+	}
+}
+
+func countPhotos(t *testing.T, api *API, clause string, args []any) int {
+	t.Helper()
+	var count int
+	if err := api.db.QueryRow(`SELECT COUNT(*) FROM photos p WHERE 1=1 `+clause, args...).Scan(&count); err != nil {
+		t.Fatalf("count with clause %q: %v", clause, err)
+	}
+	return count
+}
+
+// One selection, one transaction. Sending twelve requests and losing the
+// connection after six leaves the page unable to say which half it applied.
+func TestBulkVerdictAppliesToTheWholeSelection(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPhoto(t, api, "ph2", "2026-01-01T00:00:02Z")
+	seedPhoto(t, api, "ph3", "2026-01-01T00:00:03Z")
+	seedPerson(t, api, "pe1")
+	seedLink(t, api, "ph1", "pe1", 0.9)
+	seedLink(t, api, "ph2", "pe1", 0.9)
+	seedLink(t, api, "ph3", "pe1", 0.9)
+	before := epochOf(t, api, "pe1")
+
+	// A stale id in the selection is skipped rather than failing the batch.
+	recorder := httptest.NewRecorder()
+	personPhotoRouter(api).ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, "/people/pe1/photos",
+		strings.NewReader(`{"photo_ids":["ph1","ph2","gone"],"state":"hidden"}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", recorder.Code, recorder.Body.String())
+	}
+	var body struct {
+		Updated bool `json:"updated"`
+		Count   int  `json:"count"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.Count != 2 {
+		t.Fatalf("count = %d, want the two rows that exist", body.Count)
+	}
+
+	rows, err := api.db.Query(`SELECT photo_id,state,locked FROM photo_people WHERE person_id='pe1' ORDER BY photo_id`)
+	if err != nil {
+		t.Fatalf("read rows: %v", err)
+	}
+	defer rows.Close()
+	states := map[string]string{}
+	for rows.Next() {
+		var photoID, state string
+		var locked int
+		if err := rows.Scan(&photoID, &state, &locked); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		states[photoID] = state
+	}
+	if states["ph1"] != "hidden" || states["ph2"] != "hidden" {
+		t.Fatalf("selection not hidden: %v", states)
+	}
+	if states["ph3"] != "suggested" {
+		t.Fatalf("a photograph outside the selection changed to %q", states["ph3"])
+	}
+	if epochOf(t, api, "pe1") != before {
+		t.Fatalf("hiding bumped the epoch")
+	}
+}
+
+func TestBulkMoveMovesTheWholeSelection(t *testing.T) {
+	api := newIntegrationAPI(t)
+	seedPhoto(t, api, "ph1", "2026-01-01T00:00:01Z")
+	seedPhoto(t, api, "ph2", "2026-01-01T00:00:02Z")
+	seedPerson(t, api, "pe1")
+	seedPerson(t, api, "pe2")
+	seedLink(t, api, "ph1", "pe1", 0.4)
+	seedLink(t, api, "ph2", "pe1", 0.4)
+
+	recorder := httptest.NewRecorder()
+	personPhotoRouter(api).ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/people/pe1/photos/move",
+		strings.NewReader(`{"photo_ids":["ph1","ph2"],"person_id":"pe2"}`)))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d body %s", recorder.Code, recorder.Body.String())
+	}
+
+	for _, photoID := range []string{"ph1", "ph2"} {
+		// The source side is rejected and locked, so no later pass re-proposes it.
+		var sourceState string
+		if err := api.db.QueryRow(`SELECT state FROM photo_people WHERE photo_id=? AND person_id='pe1'`, photoID).
+			Scan(&sourceState); err != nil {
+			t.Fatalf("read source %s: %v", photoID, err)
+		}
+		if sourceState != "rejected" {
+			t.Fatalf("%s source state = %q", photoID, sourceState)
+		}
+		// The target keeps the detection's geometry, not an empty row.
+		var bbox, targetState string
+		if err := api.db.QueryRow(`SELECT bbox,state FROM photo_people WHERE photo_id=? AND person_id='pe2'`, photoID).
+			Scan(&bbox, &targetState); err != nil {
+			t.Fatalf("read target %s: %v", photoID, err)
+		}
+		if bbox == "" || targetState != "confirmed" {
+			t.Fatalf("%s target bbox=%q state=%q", photoID, bbox, targetState)
+		}
+	}
+	// Both averages change: one lost the faces, the other gained them.
+	if epochOf(t, api, "pe1") == 0 || epochOf(t, api, "pe2") == 0 {
+		t.Fatalf("a centroid was left stale")
 	}
 }
 

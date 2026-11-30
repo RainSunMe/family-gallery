@@ -43,6 +43,11 @@ type Person struct {
 
 // personPhotoCount counts distinct photos attributed to this person, including
 // anyone merged into them, ignoring rejected matches and trashed photos.
+//
+// A hidden photograph still counts. Hiding says "do not put this on the page",
+// not "this is not them", so subtracting it here would make a cluster whose
+// only photograph was hidden look empty — and an unnamed one would drop off the
+// roster entirely, which reads as a deletion.
 // Merging writes only a tombstone, so the links of an absorbed person stay
 // exactly where they were and are reached by joining through the owner.
 const personPhotoCount = `(SELECT COUNT(DISTINCT pp.photo_id) FROM photo_people pp
@@ -68,7 +73,7 @@ const personCoverExpr = `COALESCE((SELECT pp.photo_id || '|' || pp.bbox FROM pho
    JOIN people owner ON owner.id=pp.person_id
    JOIN photos ph ON ph.id=pp.photo_id
    WHERE (pp.person_id=p.id OR owner.merged_into=p.id)
-     AND pp.state!='rejected' AND ph.deleted_at IS NULL
+     AND pp.state NOT IN ('rejected','hidden') AND ph.deleted_at IS NULL
    ORDER BY (pp.photo_id = NULLIF(p.cover_photo_id,'')) DESC,
             (pp.bbox<>'') DESC, pp.cover_score DESC, pp.score DESC, pp.updated_at DESC LIMIT 1),'')`
 

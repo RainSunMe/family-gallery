@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Pencil, Users } from 'lucide-react';
+import { ChevronDown, EyeOff, ImageOff, Pencil, UserRound, UserRoundCheck, Users, X } from 'lucide-react';
 import {
-  keepPerson, listPeople, listPersonLinks, listPhotos, markPerson, mergePerson, movePersonPhoto,
-  renamePerson, setPersonCover, setPersonLinkState,
+  keepPerson, listPeople, listPersonLinks, listPhotos, markPerson, mergePerson, movePersonPhotos,
+  renamePerson, setPersonCover, setPersonPhotosState,
   type Person, type Photo,
 } from '../lib/api';
 import { useT } from '../lib/i18n';
@@ -12,6 +12,7 @@ import { Empty, Loading, Dialog } from './ui';
 import { PageHeading } from './LibraryPages';
 import { useHeaderBack, useHeaderMore, useHeaderNoCreate, usePageTitleScroll } from './HeaderTitleContext';
 import { PhotoGrid, PhotoViewer } from './PhotoGrid';
+import { PhotoActionBar } from './PhotoActionBar';
 
 // The people views are the family-facing half of the optional analysis module
 // (docs/11-ai-analysis.md). They read only the small results the worker
@@ -57,6 +58,14 @@ const styles = `
   .strangers-toggle .icon{width:15px;height:15px;transition:transform .18s ease}
   .strangers-toggle .icon.is-open{transform:rotate(180deg)}
   .strangers-note{margin:2px 0 14px;font-size:11px;line-height:1.9;color:var(--color-muted);max-width:56ch}
+  /* The hidden photographs are a small strip, not a second grid: they are a
+     mistake-catcher, and the only thing a person does here is put one back. */
+  .hidden-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px;max-width:640px}
+  .hidden-card{position:relative;display:block;width:100%;aspect-ratio:1;padding:0;border:1px solid var(--color-line);border-radius:10px;overflow:hidden;background:var(--color-soft);cursor:pointer;color:inherit;font:inherit}
+  .hidden-card img{display:block;width:100%;height:100%;object-fit:cover;opacity:.55;transition:opacity .15s ease}
+  .hidden-card:hover img{opacity:.85}
+  .hidden-card>span{position:absolute;inset:auto 0 0 0;padding:4px 6px;background:#000000a6;color:#fff;font-size:10.5px;line-height:1.6;text-align:center}
+  .hidden-card>.icon{position:absolute;top:50%;left:50%;width:18px;height:18px;margin:-9px 0 0 -9px;color:var(--color-muted)}
 `;
 
 export function PeoplePage({ onToast }: { onToast: (message: string) => void }) {
@@ -278,7 +287,6 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
   const [confirming, setConfirming] = useState(false);
   const [marking, setMarking] = useState(false);
   const [viewer, setViewer] = useState<number | null>(null);
-  const selected = useMemo(() => new Set<string>(), []);
 
   // The topbar carries the back arrow, the title and the actions, exactly as it
   // does for an album. A second in-page back link made the same page offer two
@@ -316,7 +324,17 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     () => new Set((linkData ?? []).filter(link => !link.confident && link.state !== 'confirmed').map(link => link.photo_id)),
     [linkData],
   );
-  const [movingPhoto, setMovingPhoto] = useState<Photo | null>(null);
+  // Bulk selection. The page answers two questions per photograph — "is this the
+  // right person" and "is this worth looking at" — and both are answered by
+  // pointing at pictures, so the entry point has to be the picture itself:
+  // long press on a phone, right click plus "multi-select" on a desktop.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // The photographs the "is this someone else" dialog is about. An array, not a
+  // single photo, because the same dialog serves one click in the viewer and a
+  // whole selection in the grid.
+  const [moving, setMoving] = useState<Photo[] | null>(null);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
 
   const { data, isLoading, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ['person-photos', personID],
@@ -339,6 +357,46 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
     return () => observer.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+  // The photographs this page is hiding. A separate request, so the normal grid
+  // query can stay the simple "everything that belongs here" it has always been.
+  const hiddenQuery = useQuery({
+    queryKey: ['person-hidden', personID],
+    queryFn: async () => listPhotos('', 'all', '', 'people-hidden', personID),
+  });
+  const hiddenPhotos = hiddenQuery.data?.items ?? [];
+
+  // Every write below changes what one or more of these queries would return, and
+  // the roster too: hiding a photograph changes the count on the card.
+  const refreshPerson = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['person-photos', personID] }),
+    queryClient.invalidateQueries({ queryKey: ['person-links', personID] }),
+    queryClient.invalidateQueries({ queryKey: ['person-hidden', personID] }),
+    queryClient.invalidateQueries({ queryKey: ['people'] }),
+  ]);
+
+  const finishSelection = () => { setSelecting(false); setSelected(new Set()); };
+  const startSelection = (id: string) => { setSelecting(true); setSelected(new Set([id])); };
+  const select = (id: string) => setSelected(previous => {
+    const next = new Set(previous);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const selectMany = (ids: string[], on: boolean) => setSelected(previous => {
+    const next = new Set(previous);
+    for (const id of ids) { if (on) next.add(id); else next.delete(id); }
+    return next;
+  });
+  // Escape has to leave selection mode: the bar replaces the dock, and a person
+  // who does not notice the small X otherwise feels stuck on the page.
+  useEffect(() => {
+    if (!selecting) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setSelecting(false); setSelected(new Set()); }
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [selecting]);
+
   // Setting the portrait uses the same server call as renaming, so the two
   // cannot disagree about which photo the roster crops.
   const useAsCover = async (photo: Photo) => {
@@ -352,30 +410,47 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
   // "This photograph is not them." The pair is marked rejected, which every later
   // automated pass honours, and the server marks the person's average stale so
   // the friends who were pulled in are not pulled in again.
-  const rejectPhoto = async (photo: Photo) => {
+  const rejectPhotos = async (ids: string[]) => {
     try {
-      await setPersonLinkState(personID, photo.id, 'rejected');
+      await setPersonPhotosState(personID, ids, 'rejected');
       // The photo is no longer this person's, so leaving the viewer open would
       // show a picture that has just been removed from the set behind it.
       setViewer(null);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['person-photos', personID] }),
-        queryClient.invalidateQueries({ queryKey: ['person-links', personID] }),
-        queryClient.invalidateQueries({ queryKey: ['people'] }),
-      ]);
+      setSelected(new Set());
+      await refreshPerson();
       onToast(t('people.photoRejected'));
     } catch { onToast(t('people.failed')); }
   };
 
-  const movePhoto = async (photo: Photo, to: string) => {
+  // "This is them, but do not show it again." The link stays a link, so the
+  // matcher keeps the face and never re-proposes it as a stranger; only the
+  // page stops listing it.
+  const hidePhotos = async (ids: string[]) => {
     try {
-      await movePersonPhoto(personID, photo.id, to);
+      await setPersonPhotosState(personID, ids, 'hidden');
       setViewer(null);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['person-photos', personID] }),
-        queryClient.invalidateQueries({ queryKey: ['person-links', personID] }),
-        queryClient.invalidateQueries({ queryKey: ['people'] }),
-      ]);
+      finishSelection();
+      await refreshPerson();
+      onToast(t('people.photosHidden', { count: ids.length }));
+    } catch { onToast(t('people.failed')); }
+  };
+
+  // Restoring hands the pair back to the automated pass rather than confirming
+  // it: "I was wrong to hide this" is not the same statement as "this is them".
+  const restorePhoto = async (photo: Photo) => {
+    try {
+      await setPersonPhotosState(personID, [photo.id], 'suggested');
+      await refreshPerson();
+      onToast(t('people.photoRestored'));
+    } catch { onToast(t('people.failed')); }
+  };
+
+  const movePhotos = async (targets: Photo[], to: string) => {
+    try {
+      await movePersonPhotos(personID, targets.map(photo => photo.id), to);
+      setViewer(null);
+      finishSelection();
+      await refreshPerson();
       onToast(t('people.photoMoved'));
     } catch { onToast(t('people.failed')); }
   };
@@ -401,21 +476,70 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
       <h1 className="page-title">{person?.label || t('people.unlabeled')}<span className="text-accent">.</span></h1>
       <p className="page-description">{person ? t('people.photoCount', { count: person.photo_count }) : ''}</p>
     </div></div>
+    {/* Selecting swaps the count for the selection header, exactly as it does in
+        an album: the same gesture, the same bar, one set of habits. */}
+    {selecting && <div className="flex items-center gap-3 mb-6 -mt-3">
+      <button className="icon-btn -ml-2" onClick={finishSelection} aria-label={t('photos.cancelSelection')}><X className="icon" /></button>
+      <strong className="text-[15px] font-medium">{selected.size ? t('photos.selected', { count: selected.size }) : t('photos.select')}</strong>
+      <button className="ml-auto text-xs text-accent" onClick={() => setSelected(selected.size === photos.length ? new Set() : new Set(photos.map(photo => photo.id)))}>
+        {selected.size === photos.length && photos.length > 0 ? t('photos.deselectAll') : t('photos.selectAll')}
+      </button>
+    </div>}
     {isLoading ? <Loading /> : photos.length === 0
-      ? <Empty icon={<Users className="w-8 h-8" />} title={t('people.emptyTitle')} description={t('people.noPhotos')} />
-      : <PhotoGrid photos={photos} urls={urls} selecting={false} selected={selected}
-        onSelect={() => { }} onStartSelection={() => { }} onOpen={index => setViewer(index)}
+      ? <Empty icon={<Users className="w-8 h-8" />} title={t('people.emptyTitle')}
+        description={hiddenPhotos.length > 0 ? t('people.allHidden') : t('people.noPhotos')} />
+      : <PhotoGrid photos={photos} urls={urls} selecting={selecting} selected={selected}
+        onSelect={select} onSelectMany={selectMany} onStartSelection={startSelection}
+        onOpen={index => setViewer(index)}
         onSetCover={useAsCover} coverLabel={t('people.setCover')}
         uncertain={uncertain}
-        longPressOpensMenu
-        onNotThisPerson={rejectPhoto}
-        onMoveToPerson={photo => setMovingPhoto(photo)} />}
+        onNotThisPerson={photo => void rejectPhotos([photo.id])}
+        onMoveToPerson={photo => setMoving([photo])}
+        onHide={photo => void hidePhotos([photo.id])} />}
     <div ref={moreRef} />
     {hasNextPage && <div className="mt-7 flex justify-center">
       <button className="btn btn-secondary" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
         {isFetchingNextPage ? t('common.loading') : t('photos.loadMore')}
       </button>
     </div>}
+
+    {/* The bar a selection acts through. A portrait is one photograph, so the
+        cover action greys out instead of vanishing; the width of a bar that
+        grows and shrinks under a thumb is worse than a dimmed icon. */}
+    {selecting && <PhotoActionBar actions={[
+      { key: 'cover', label: t('people.setCover'), icon: UserRound, disabled: selected.size !== 1,
+        onClick: () => {
+          const [id] = [...selected];
+          const photo = photos.find(item => item.id === id);
+          if (photo) void useAsCover(photo).then(finishSelection);
+        } },
+      { key: 'other', label: t('people.other'), icon: UserRoundCheck, disabled: !selected.size,
+        onClick: () => setMoving(photos.filter(photo => selected.has(photo.id))) },
+      { key: 'hide', label: t('people.hide'), icon: EyeOff, disabled: !selected.size,
+        onClick: () => void hidePhotos([...selected]) },
+    ]} />}
+
+    {/* Hiding is a filter, never a one-way door, so the hidden ones are one tap
+        away from being put back. */}
+    {hiddenPhotos.length > 0 && <section className="strangers-fold">
+      <button type="button" className="strangers-toggle" aria-expanded={hiddenOpen}
+        onClick={() => setHiddenOpen(open => !open)}>
+        <ChevronDown className={`icon ${hiddenOpen ? 'is-open' : ''}`} />
+        <span>{t('people.hiddenOpen', { count: hiddenPhotos.length })}</span>
+      </button>
+      {hiddenOpen && <>
+        <p className="strangers-note">{t('people.hiddenDescription')}</p>
+        <div className="hidden-grid">
+          {hiddenPhotos.map(photo => <button key={photo.id} type="button" className="hidden-card"
+            onClick={() => void restorePhoto(photo)} title={t('people.restore')} aria-label={t('people.restore')}>
+            {hiddenQuery.data?.urls[photo.id]
+              ? <img src={hiddenQuery.data.urls[photo.id]} alt={photo.name} loading="lazy" />
+              : <ImageOff className="icon" />}
+            <span>{t('people.restore')}</span>
+          </button>)}
+        </div>
+      </>}
+    </section>}
 
     {renaming && person && <RenamePerson person={person}
       others={(people ?? []).filter(other => other.id !== person.id)}
@@ -428,12 +552,20 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
         if (target) void navigate({ to: '/people/$personID', params: { personID: target } });
       }} />}
 
-    {movingPhoto && person && <Dialog title={t('people.moveTitle')} description={t('people.moveDescription')}
-      onClose={() => setMovingPhoto(null)}>
-      <div className="person-candidates" style={{ marginTop: 0 }}>
+    {moving && person && <Dialog title={t('people.moveTitle')} description={t('people.moveDescription')}
+      onClose={() => setMoving(null)}>
+      {/* "Nobody on the roster" is the other half of "this is someone else", and
+          it belongs in the same dialog: a person who has just said the face is
+          not this person should not have to go back and pick a second gesture. */}
+      <button type="button" className="person-mode" style={{ width: '100%' }}
+        onClick={() => { const targets = moving; setMoving(null); void rejectPhotos(targets.map(photo => photo.id)); }}>
+        <strong>{t('people.moveStranger')}</strong>
+        <small>{t('people.moveStrangerHint')}</small>
+      </button>
+      <div className="person-candidates" style={{ marginTop: 6 }}>
         {(people ?? []).filter(other => other.id !== person.id).sort((a, b) => b.photo_count - a.photo_count)
           .map(other => <button key={other.id} type="button" className="person-candidate"
-            onClick={() => { const photo = movingPhoto; setMovingPhoto(null); void movePhoto(photo, other.id); }}>
+            onClick={() => { const targets = moving; setMoving(null); void movePhotos(targets, other.id); }}>
             {other.cover_url && <img src={other.cover_url} alt="" loading="lazy" />}
             <span className="min-w-0">
               <strong>{other.label || t('people.unlabeled')}</strong>
@@ -454,9 +586,9 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
         two looked subtly different for no reason. */}
     {viewer !== null && <PhotoViewer photos={photos} initialIndex={viewer} onClose={() => setViewer(null)}
       onSetCover={useAsCover} coverLabel={t('people.setCover')}
-      onNotThisPerson={rejectPhoto}
+      onNotThisPerson={photo => void rejectPhotos([photo.id])}
       // The picker is its own panel, so the viewer steps aside first: two stacked
       // modals fight over the scroll lock and the back gesture.
-      onMoveToPerson={photo => { setViewer(null); setMovingPhoto(photo); }} />}
+      onMoveToPerson={photo => { setViewer(null); setMoving([photo]); }} />}
   </div>;
 }

@@ -119,12 +119,20 @@ export const renamePerson = (id: string, label: string) => api<{ updated: boolea
 export const setPersonCover = (id: string, photoID: string) => api<{ updated: boolean }>(`/people/${id}`, { method: 'PATCH', body: JSON.stringify({ label: undefined, cover_photo_id: photoID }) });
 // Per-photograph correction of a cluster: the automated pass cannot tell one
 // person plus friends who resemble them from a real cluster, but a person can.
+//
+// `hidden` is not a rejection: the face still belongs to this person and still
+// counts towards their average, the page just stops showing the photograph.
+export type PersonLinkState = 'rejected' | 'confirmed' | 'hidden' | 'suggested';
 export type PersonLink = { photo_id: string; state: string; score: number; confident: boolean };
 export const listPersonLinks = (id: string) => api<{ items: PersonLink[] }>(`/people/${id}/links`);
-export const setPersonLinkState = (id: string, photoID: string, state: 'rejected' | 'confirmed') =>
+export const setPersonLinkState = (id: string, photoID: string, state: PersonLinkState) =>
   api<{ updated: boolean }>(`/people/${id}/photos/${photoID}`, { method: 'PUT', body: JSON.stringify({ state }) });
-export const movePersonPhoto = (id: string, photoID: string, to: string) =>
-  api<{ updated: boolean }>(`/people/${id}/photos/${photoID}/move`, { method: 'POST', body: JSON.stringify({ person_id: to }) });
+// One verdict for a whole selection. The server does it in a single transaction
+// so a dropped connection cannot leave half of a selection hidden and half not.
+export const setPersonPhotosState = (id: string, photoIDs: string[], state: PersonLinkState) =>
+  api<{ updated: boolean; count: number }>(`/people/${id}/photos`, { method: 'PUT', body: JSON.stringify({ photo_ids: photoIDs, state }) });
+export const movePersonPhotos = (id: string, photoIDs: string[], to: string) =>
+  api<{ updated: boolean; count: number }>(`/people/${id}/photos/move`, { method: 'POST', body: JSON.stringify({ photo_ids: photoIDs, person_id: to }) });
 export const mergePerson = (id: string, into: string) => api<{ kept: string; merged: string; photos: number; merge_id: string }>(`/people/${id}/merge`, { method: 'POST', body: JSON.stringify({ into }) });
 export const undoMerge = (mergeId: string) => api<{ restored: number }>(`/people/merges/${mergeId}/undo`, { method: 'POST', body: '{}' });
 export const deletePerson = (id: string) => api<void>(`/people/${id}`, { method: 'DELETE' });

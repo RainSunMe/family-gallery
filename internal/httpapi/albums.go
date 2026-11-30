@@ -299,9 +299,21 @@ func photoFacetClause(query url.Values) (string, []any, bool) {
 			return "", nil, false
 		}
 		// Joining through the owner makes a merged person's photos reachable from
-		// the person they were merged into, without moving a single row.
+		// the person they were merged into, without moving a single row. Hidden
+		// photographs are the ones a person chose not to see again on this page.
 		return ` AND EXISTS(SELECT 1 FROM photo_people pp JOIN people owner ON owner.id=pp.person_id
-		   WHERE pp.photo_id=p.id AND (pp.person_id=? OR owner.merged_into=?) AND pp.state!='rejected')`,
+		   WHERE pp.photo_id=p.id AND (pp.person_id=? OR owner.merged_into=?)
+		     AND pp.state NOT IN ('rejected','hidden'))`,
+			[]any{value, value}, true
+	case "people-hidden":
+		// The restore view: exactly the photographs the page is hiding. It exists
+		// so hiding is a filter and never a one-way door.
+		if value == "" {
+			return "", nil, false
+		}
+		return ` AND EXISTS(SELECT 1 FROM photo_people pp JOIN people owner ON owner.id=pp.person_id
+		   WHERE pp.photo_id=p.id AND (pp.person_id=? OR owner.merged_into=?)
+		     AND pp.state='hidden')`,
 			[]any{value, value}, true
 	case "tag":
 		if value == "" {

@@ -15,8 +15,13 @@ package httpapi
 //     every later automated pass honours, so the same face is not proposed again.
 //   - move: "this photograph is that other person". One transaction, because a
 //     half-applied move would leave the face belonging to both or neither.
+//   - hide: "this is them, but it is a bad photograph of them". The link stays a
+//     link — the face keeps counting towards the person's average, so the
+//     matcher does not forget a correct match — and only the page stops showing
+//     it. Conflating hide with reject would make an unflattering frame vanish
+//     from the cluster and come back later as a brand new stranger.
 //
-// Neither removes the photograph from the library, and neither touches the row
+// None of these removes the photograph from the library, and none touches the row
 // for the person it belongs to.
 
 import (
@@ -27,6 +32,38 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+// hiddenLinkState is a photograph a person chose not to look at again. It is a
+// presentation decision, not a membership one, which is why nothing about the
+// person's centroid changes when it is written.
+const hiddenLinkState = "hidden"
+
+// validLinkState is the set of verdicts a human may write on one photograph.
+// `suggested` is on the list so a mistake can be undone: restoring means "put
+// this back in the machine's hands", not "confirm it".
+func validLinkState(state string) bool {
+	switch state {
+	case "rejected", "confirmed", "suggested", hiddenLinkState:
+		return true
+	}
+	return false
+}
+
+// lockedFor decides whether a verdict is final for the automated pass. Only a
+// restored pair is left open, because that is the whole point of restoring it.
+func lockedFor(state string) int {
+	if state == "suggested" {
+		return 0
+	}
+	return 1
+}
+
+// membershipChanged reports whether a verdict changes what the person's average
+// is computed from. Hiding does not, and neither does restoring: the face was
+// always this person's, the page just stopped showing it.
+func membershipChanged(state string) bool {
+	return state == "rejected" || state == "confirmed"
+}
 
 // linkState is one photograph's membership in one person, as the interface needs
 // it: enough to mark the uncertain ones and to show what a click would change.
@@ -92,7 +129,7 @@ func (a *API) setPersonLinkState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := strings.TrimSpace(input.State)
-	if state != "rejected" && state != "confirmed" {
+	if !validLinkState(state) {
 		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
 		return
 	}
@@ -120,15 +157,84 @@ func (a *API) setPersonLinkState(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
 		return
 	}
-	if err := bumpCentroidEpoch(r.Context(), tx, personID); err != nil {
-		a.internal(w, err)
-		return
+	// Only a membership change invalidates the average. Hiding a photograph leaves
+	// the arithmetic exactly as it was, and bumping the epoch for it would queue a
+	// pointless full re-analysis of the person.
+	if membershipChanged(state) {
+		if err := bumpCentroidEpoch(r.Context(), tx, personID); err != nil {
+			a.internal(w, err)
+			return
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		a.internal(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// setPersonPhotosState applies one verdict to a whole selection.
+//
+// A bulk call, not a loop on the client: selecting twelve photographs and having
+// one request per photograph means a half-applied verdict when the connection
+// drops, and the page has no way to say which half. One transaction answers with
+// one count.
+func (a *API) setPersonPhotosState(w http.ResponseWriter, r *http.Request) {
+	personID := chi.URLParam(r, "personID")
+	var input struct {
+		PhotoIDs []string `json:"photo_ids"`
+		State    string   `json:"state"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	state := strings.TrimSpace(input.State)
+	if !validLinkState(state) {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+		return
+	}
+	ids := cleanIDs(input.PhotoIDs)
+	if len(ids) == 0 {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	timestamp := now()
+	updated := 0
+	for _, photoID := range ids {
+		result, err := tx.ExecContext(r.Context(),
+			`UPDATE photo_people SET state=?,origin='user',locked=?,updated_at=?
+			  WHERE photo_id=?
+			    AND person_id IN (SELECT id FROM people WHERE id=? OR merged_into=?)`,
+			state, lockedFor(state), timestamp, photoID, personID, personID)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		// One stale id in a selection is not a reason to fail the whole verdict; a
+		// photograph trashed in another tab should not block the other eleven.
+		updated += rowsAffected(result)
+	}
+	if updated == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+	if membershipChanged(state) {
+		if err := bumpCentroidEpoch(r.Context(), tx, personID); err != nil {
+			a.internal(w, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updated": true, "count": updated})
 }
 
 // movePersonPhoto re-files one photograph under a different person.
@@ -169,28 +275,13 @@ func (a *API) movePersonPhoto(w http.ResponseWriter, r *http.Request) {
 	}
 
 	timestamp := now()
-	result, err := tx.ExecContext(r.Context(),
-		`UPDATE photo_people SET state='rejected',origin='user',locked=1,updated_at=?
-		  WHERE photo_id=?
-		    AND person_id IN (SELECT id FROM people WHERE id=? OR merged_into=?)`,
-		timestamp, photoID, sourceID, sourceID)
+	moved, err := moveLink(r.Context(), tx, sourceID, targetID, photoID, timestamp)
 	if err != nil {
 		a.internal(w, err)
 		return
 	}
-	if rowsAffected(result) == 0 {
+	if moved == 0 {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
-		return
-	}
-	if _, err := tx.ExecContext(r.Context(),
-		`INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,frontal,cover_score,locked,updated_at)
-		 SELECT ?,?,'user','confirmed',1,bbox,frontal,cover_score,1,?
-		   FROM photo_people
-		  WHERE photo_id=? AND person_id IN (SELECT id FROM people WHERE id=? OR merged_into=?)
-		 ON CONFLICT(photo_id,person_id) DO UPDATE SET
-		   state='confirmed',origin='user',locked=1,updated_at=excluded.updated_at`,
-		photoID, targetID, timestamp, photoID, sourceID, sourceID); err != nil {
-		a.internal(w, err)
 		return
 	}
 	// The face moves out of one average and into another, so both have to be
@@ -209,6 +300,121 @@ func (a *API) movePersonPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// movePersonPhotos re-files a whole selection under a different person. Same
+// reasoning as the bulk verdict above: one transaction, one count, instead of N
+// requests that can stop halfway.
+func (a *API) movePersonPhotos(w http.ResponseWriter, r *http.Request) {
+	sourceID := chi.URLParam(r, "personID")
+	var input struct {
+		PhotoIDs []string `json:"photo_ids"`
+		PersonID string   `json:"person_id"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	targetID := strings.TrimSpace(input.PersonID)
+	ids := cleanIDs(input.PhotoIDs)
+	if targetID == "" || targetID == sourceID || len(ids) == 0 {
+		writeError(w, http.StatusBadRequest, "INVALID_REQUEST", T(r)("invalid_request"))
+		return
+	}
+	tx, err := a.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		a.internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	var live int
+	if err := tx.QueryRowContext(r.Context(),
+		`SELECT COUNT(*) FROM people WHERE id=? AND deleted_at IS NULL AND merged_into=''`,
+		targetID).Scan(&live); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if live == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+
+	timestamp := now()
+	moved := 0
+	for _, photoID := range ids {
+		count, err := moveLink(r.Context(), tx, sourceID, targetID, photoID, timestamp)
+		if err != nil {
+			a.internal(w, err)
+			return
+		}
+		moved += count
+	}
+	if moved == 0 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", T(r)("not_found"))
+		return
+	}
+	if err := bumpCentroidEpoch(r.Context(), tx, sourceID); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := bumpCentroidEpoch(r.Context(), tx, targetID); err != nil {
+		a.internal(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		a.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"updated": true, "count": moved})
+}
+
+// moveLink is the two writes that make a move, with no transaction of their own
+// so a caller can put many of them in one. It reports how many source rows it
+// actually found: zero means the pair was never linked, which the handler turns
+// into a 404 rather than a silent no-op.
+func moveLink(ctx context.Context, tx *sql.Tx, sourceID, targetID, photoID, timestamp string) (int, error) {
+	result, err := tx.ExecContext(ctx,
+		`UPDATE photo_people SET state='rejected',origin='user',locked=1,updated_at=?
+		  WHERE photo_id=?
+		    AND person_id IN (SELECT id FROM people WHERE id=? OR merged_into=?)`,
+		timestamp, photoID, sourceID, sourceID)
+	if err != nil {
+		return 0, err
+	}
+	if rowsAffected(result) == 0 {
+		return 0, nil
+	}
+	// The box, frontalness and cover score travel with the face: they describe
+	// this detection, not this cluster, so the target inherits a portrait it can
+	// actually crop instead of a naked id it would have to re-measure.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO photo_people(photo_id,person_id,origin,state,score,bbox,frontal,cover_score,locked,updated_at)
+		 SELECT ?,?,'user','confirmed',1,bbox,frontal,cover_score,1,?
+		   FROM photo_people
+		  WHERE photo_id=? AND person_id IN (SELECT id FROM people WHERE id=? OR merged_into=?)
+		 ON CONFLICT(photo_id,person_id) DO UPDATE SET
+		   state='confirmed',origin='user',locked=1,updated_at=excluded.updated_at`,
+		photoID, targetID, timestamp, photoID, sourceID, sourceID); err != nil {
+		return 0, err
+	}
+	return 1, nil
+}
+
+// cleanIDs trims, drops empties and removes duplicates while keeping the
+// caller's order, so a client that sends the same id twice does not make the
+// handler write the same row twice.
+func cleanIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // bumpCentroidEpoch marks one person's average as stale, inside the caller's
