@@ -35,13 +35,19 @@ export function formatTakenRange(fromISO: string, toISO: string, locale: string)
 
 export function PageHeading({ title, description, children }: { title: string; description: string; children?: React.ReactNode }) {
   const titleRef = usePageTitleScroll(title);
-  return <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}><h1 className="page-title">{title}<span className="text-accent">.</span></h1><p className="page-description">{description}</p></div><div className="flex gap-2 shrink-0 pt-3">{children}</div></div>;
+  return <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}><h1 className="page-title">{title}</h1><p className="page-description">{description}</p></div><div className="flex gap-2 shrink-0 pt-3">{children}</div></div>;
 }
 
-export function AlbumsPage({ onNewAlbum, onInvites }: { onNewAlbum: () => void; onInvites?: () => void }) {
+export function AlbumsPage({ onNewAlbum, onInvites, canEditAlbum = false }: { onNewAlbum: () => void; onInvites?: () => void; canEditAlbum?: boolean }) {
   const t = useT();
+  const client = useQueryClient();
   const { data, isLoading, error } = useQuery({ queryKey: ['albums'], queryFn: listAlbums });
   const albums = data?.items || [];
+  // Renaming lives on the card itself, not only in the album's topbar menu:
+  // a card is where a person looks when they just noticed a typo in the name.
+  // PATCH /albums/{id} is open to every family session, so `canEditAlbum` is
+  // about which surface rendered the page, not about being an admin.
+  const [editing, setEditing] = useState<Album | null>(null);
   // The collage is built from the family's own cover art, never bundled demo
   // photos: this app ships to other people's servers.
   const covers = albums.map(album => album.cover_url).filter(Boolean).slice(0, 3);
@@ -55,8 +61,9 @@ export function AlbumsPage({ onNewAlbum, onInvites }: { onNewAlbum: () => void; 
       </span>}
     </button>}
     <div className="flex items-center justify-between gap-3 mb-5"><div className="flex items-center gap-2.5"><h2 className="text-lg font-medium">{t('albums.mine')}</h2><span className="text-[11px] text-muted bg-soft px-2 py-0.5 rounded">{albums.length}</span></div></div>
-    {isLoading ? <Loading /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('albums.loadError')} description={error.message} /> : albums.length ? <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-x-3.5 sm:gap-x-5 gap-y-7">{albums.map(album => <AlbumCard key={album.id} album={album} />)}<button className="aspect-square flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-line text-muted text-xs hover:bg-soft hover:text-ink hover:border-ink/40" onClick={onNewAlbum}><FolderPlus className="w-6 h-6" />{t('albums.createInline')}</button></div> : <Empty icon={<Images className="w-8 h-8" />} title={t('albums.emptyTitle')} description={t('albums.emptyText')} action={<button className="btn btn-primary" onClick={onNewAlbum}><Plus className="icon" />{t('nav.newAlbum')}</button>} />}
+    {isLoading ? <Loading /> : error ? <Empty icon={<Image className="w-8 h-8" />} title={t('albums.loadError')} description={error.message} /> : albums.length ? <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5 gap-x-3.5 sm:gap-x-5 gap-y-7">{albums.map(album => <AlbumCard key={album.id} album={album} onEdit={canEditAlbum ? () => setEditing(album) : undefined} />)}<button className="aspect-square flex flex-col items-center justify-center gap-2.5 rounded-xl border border-dashed border-line text-muted text-xs hover:bg-soft hover:text-ink hover:border-ink/40" onClick={onNewAlbum}><FolderPlus className="w-6 h-6" />{t('albums.createInline')}</button></div> : <Empty icon={<Images className="w-8 h-8" />} title={t('albums.emptyTitle')} description={t('albums.emptyText')} action={<button className="btn btn-primary" onClick={onNewAlbum}><Plus className="icon" />{t('nav.newAlbum')}</button>} />}
     <footer className="mt-11 pt-5 border-t border-line/70 text-[11px] text-muted">{t('albums.footer')}</footer>
+    {editing && <EditAlbumDialog album={editing} onClose={() => setEditing(null)} onSaved={async () => { setEditing(null); await Promise.all([client.invalidateQueries({ queryKey: ['albums'] }), client.invalidateQueries({ queryKey: ['album', editing.id] })]); }} />}
     <style>{`
       /* The tilted stack is decorative, so it is absolutely positioned and bleeds
          into the banner padding. The copy therefore reserves its width with
@@ -82,12 +89,12 @@ export function AlbumsPage({ onNewAlbum, onInvites }: { onNewAlbum: () => void; 
     `}</style>
   </div>;
 }
-export function AlbumCard({ album }: { album: Album }) {
+export function AlbumCard({ album, onEdit }: { album: Album; onEdit?: () => void }) {
   const t = useT();
   return <article className="min-w-0"><Link to="/albums/$albumID" params={{ albumID: album.id }} className="block relative aspect-square overflow-hidden rounded-xl bg-soft" aria-label={t('albums.openLabel', { name: album.name })}>
     {album.cover_url ? <img className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 hover:scale-[1.035]" src={album.cover_url} alt={t('albums.coverAlt', { name: album.name })} loading="lazy" /> : <span className="w-full h-full grid place-items-center text-muted"><Images className="w-8 h-8" /></span>}
     <span className="absolute bottom-2 left-2 inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#172b32a3] border border-white/20 text-white text-[10px]"><Image className="w-3 h-3" />{t('albums.countBadge', { count: album.photo_count })}</span>{album.shared && <span className="absolute top-2 right-2 w-7 h-7 grid place-items-center rounded-full bg-white/85 text-secondary"><Link2 className="w-3.5 h-3.5" /></span>}
-  </Link><div className="pt-3 px-0.5"><h3 className="text-[13px] sm:text-sm font-medium truncate">{album.name}</h3><p className="text-[10px] sm:text-[11px] text-muted mt-1">{album.shared ? t('albums.shared') : t('albums.private')}</p></div></article>;
+  </Link><div className="pt-3 px-0.5 flex items-start gap-1.5"><div className="min-w-0 flex-1"><h3 className="text-[13px] sm:text-sm font-medium truncate">{album.name}</h3><p className="text-[10px] sm:text-[11px] text-muted mt-1">{album.shared ? t('albums.shared') : t('albums.private')}</p></div>{onEdit && <button type="button" className="shrink-0 grid place-items-center w-7 h-7 rounded-md text-muted hover:bg-soft hover:text-ink" onClick={onEdit} aria-label={t('albums.edit')} title={t('albums.edit')}><Pencil className="w-3.5 h-3.5" /></button>}</div></article>;
 }
 
 export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestAlbum, guestPhotos, canSetCover = false, canEditAlbum = false, canTrash = false, onTrash, onDeleteAlbum, onToast }: {
@@ -199,7 +206,7 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
     onToast?.(t('albums.updated'));
   };
   return <div className="page">
-    <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}><h1 className="page-title">{album?.name || t('photos.title')}<span className="text-accent">.</span></h1><p className="page-description">{album?.description || t('photos.description')}</p></div></div>
+    <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}><h1 className="page-title">{album?.name || t('photos.title')}</h1><p className="page-description">{album?.description || t('photos.description')}</p></div>{canEditAlbum && album && <button type="button" className="btn btn-secondary shrink-0" onClick={openEdit} aria-label={t('albums.edit')} title={t('albums.editHint')}><Pencil className="icon" /><span className="hidden sm:inline">{t('albums.edit')}</span></button>}</div>
     {/* Selecting no longer swaps the meta row for a header row. That header
         scrolled away with the grid, so the way out and the count disappeared
         exactly while a person was scrolling to pick more photos. Both now live in

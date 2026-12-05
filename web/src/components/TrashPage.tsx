@@ -71,7 +71,7 @@ export function TrashPage({ canPurge, onToast }: { canPurge: boolean; onToast: (
   return <div className="page">
     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5 mb-6">
       <div ref={titleRef}>
-        <h1 className="page-title">{t('trash.title')}<span className="text-accent">.</span></h1>
+        <h1 className="page-title">{t('trash.title')}</h1>
         <p className="page-description">{t('trash.description')}</p>
       </div>
       {canPurge && items.length > 0 && <button className="btn btn-secondary text-[#a25142] shrink-0" onClick={purge} disabled={busy}>

@@ -87,7 +87,10 @@ func (a *API) Routes() http.Handler {
 		r.Get("/albums", a.listAlbums)
 		r.Post("/albums", a.createAlbum)
 		r.Get("/albums/{albumID}", a.getAlbum)
-		r.Patch("/albums/{albumID}", a.requireAdmin(a.updateAlbum))
+		// Renaming is not an administrative act: whoever may create an album
+		// must be able to fix a name they just got wrong. Deleting stays
+		// admin-only below.
+		r.Patch("/albums/{albumID}", a.updateAlbum)
 		r.Delete("/albums/{albumID}", a.requireAdmin(a.trashAlbum))
 		r.Put("/albums/{albumID}/cover", a.setAlbumCover)
 		r.Get("/albums/{albumID}/photos", a.listPhotos)

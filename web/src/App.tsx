@@ -26,7 +26,7 @@ function AlbumsRoute() {
   const navigate = useNavigate();
   // The banner is the one place that advertises invites, so it goes where they
   // are managed: the settings page, and only for an admin who can create them.
-  return <AlbumsPage onNewAlbum={actions.onNewAlbum} onInvites={actions.role === 'admin' ? () => navigate({ to: '/settings' }) : undefined} />;
+  return <AlbumsPage onNewAlbum={actions.onNewAlbum} onInvites={actions.role === 'admin' ? () => navigate({ to: '/settings' }) : undefined} canEditAlbum />;
 }
 function PhotosRoute() { const actions = useFamilyActions(); return <PhotosPage onUpload={actions.onUpload} canTrash onTrash={actions.onTrash} onToast={actions.onToast} />; }
 function AlbumRoute() {
@@ -35,7 +35,7 @@ function AlbumRoute() {
   // Covers are a shared-space decision, not an administrative one: the server
   // does not gate the endpoint, and every member can already upload into the
   // album, so hiding the menu item only made the two disagree.
-  return <PhotosPage albumID={albumID} onUpload={actions.onUpload} onShare={() => listAlbums().then(result => { const album = result.items.find(item => item.id === albumID); if (album) actions.onShare(album); })} canSetCover canEditAlbum={actions.role === 'admin'} canTrash onTrash={actions.onTrash} onDeleteAlbum={actions.role === 'admin' ? () => actions.onDeleteAlbum(albumID) : undefined} onToast={actions.onToast} />;
+  return <PhotosPage albumID={albumID} onUpload={actions.onUpload} onShare={() => listAlbums().then(result => { const album = result.items.find(item => item.id === albumID); if (album) actions.onShare(album); })} canSetCover canEditAlbum canTrash onTrash={actions.onTrash} onDeleteAlbum={actions.role === 'admin' ? () => actions.onDeleteAlbum(albumID) : undefined} onToast={actions.onToast} />;
 }
 function SharesRoute() { const actions = useFamilyActions(); return <SharesPage onToast={actions.onToast} />; }
 function TrashRoute() { const actions = useFamilyActions(); return <TrashPage canPurge={actions.role === 'admin'} onToast={actions.onToast} />; }

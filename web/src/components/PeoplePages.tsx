@@ -482,7 +482,7 @@ export function PersonPage({ personID, onToast }: { personID: string; onToast: (
   return <div className="page">
     <style>{styles}</style>
     <div className="flex items-start sm:items-center justify-between gap-5 mb-7"><div className="min-w-0" ref={titleRef}>
-      <h1 className="page-title">{person?.label || t('people.unlabeled')}<span className="text-accent">.</span></h1>
+      <h1 className="page-title">{person?.label || t('people.unlabeled')}</h1>
       <p className="page-description">{person ? t('people.photoCount', { count: person.photo_count }) : ''}</p>
     </div></div>
     {/* The selection header that used to sit here scrolled away with the grid,

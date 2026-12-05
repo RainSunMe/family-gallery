@@ -46,7 +46,8 @@ CREATE INDEX IF NOT EXISTS photos_trash ON photos(deleted_at) WHERE deleted_at I
 | 永久删除 / 清空回收站 | ❌ | ✅ |
 | 删除相册 | ❌ | ✅ |
 
-与现有的破坏性操作（导入、关闭收集、改相册）一致，都走 `requireAdmin`。
+与现有的破坏性操作（导入、关闭收集、删相册）一致，都走 `requireAdmin`。
+注意相册改名不是破坏性操作，`PATCH /albums/{id}` 对家庭成员开放。
 
 ## API
 

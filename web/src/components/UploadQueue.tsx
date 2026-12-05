@@ -101,7 +101,7 @@ export function UploadQueuePage({ onAdd, onReattach, onToast }: {
   if (!records.length) {
     return <div className="page">
       <div ref={titleRef} className="mb-6">
-        <h1 className="page-title">{t('queue.title')}<span className="text-accent">.</span></h1>
+        <h1 className="page-title">{t('queue.title')}</h1>
         <p className="page-description">{t('queue.description')}</p>
       </div>
       <Empty
@@ -116,7 +116,7 @@ export function UploadQueuePage({ onAdd, onReattach, onToast }: {
   return <div className="page">
     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-5 mb-6">
       <div ref={titleRef}>
-        <h1 className="page-title">{t('queue.title')}<span className="text-accent">.</span></h1>
+        <h1 className="page-title">{t('queue.title')}</h1>
         <p className="page-description">{t('queue.description')}</p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
