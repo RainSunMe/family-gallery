@@ -162,6 +162,11 @@ export const signDownload = (id: string, packageID: string, guestToken = '') => 
 export const guestAlbum = (token: string) => api<Album>(`/guest/shares/${token}/album`);
 export const guestPhotos = (token: string, albumID: string, cursor = '') => api<PhotoPage>(`/guest/shares/${token}/photos?album_id=${encodeURIComponent(albumID)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const listTrash = (cursor = '') => api<TrashPage>(`/trash${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+// Moving a selection to another album. The server rewrites album_id only: object
+// keys carry the photo id, so the bytes never move, and the originals stay
+// byte-identical. Photos already in the target are reported as skipped.
+export const movePhotos = (ids: string[], albumID: string) =>
+  api<{ moved: number; skipped: number }>('/photos/move', { method: 'POST', body: JSON.stringify({ ids, album_id: albumID }) });
 export const trashPhotos = (ids: string[]) => api<{ trashed: number; batch: string }>('/photos/trash', { method: 'POST', body: JSON.stringify({ ids, by: getDisplayName() }) });
 export const restorePhotos = (ids: string[]) => api<{ restored: number; albums_restored: number }>('/trash/restore', { method: 'POST', body: JSON.stringify({ ids }) });
 export const emptyTrash = () => api<{ purged: number; failed: number }>('/trash', { method: 'DELETE' });

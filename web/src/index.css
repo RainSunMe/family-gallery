@@ -87,6 +87,12 @@ button,a,input,select,textarea{outline-offset:3px}
 @media(max-width:1023px){
  .photo-actions{left:50%;bottom:calc(12px + env(safe-area-inset-bottom));height:54px;padding:5px 7px;border-radius:999px;z-index:31;animation:bar-rise .3s cubic-bezier(.22,.78,.2,1)}
  .photo-actions button{width:44px;height:44px;border-radius:999px}
+ /* A selection bar can now carry six actions (cancel, all, download, move,
+    cover, trash). At 360px that does not fit next to the count, so the count
+    is the part that gives way: the buttons keep their thumb-sized boxes and
+    the label ellipsises instead of pushing the bar past the viewport. */
+ .photo-actions button{flex:0 0 auto}
+ .photo-actions-summary{min-width:0;overflow:hidden;text-overflow:ellipsis}
  /* The dock does not blink out — it slides down past the safe area while the
     bar rises into its place, so the two pills trade positions. It has to keep
     its box for the transition to have something to animate, hence

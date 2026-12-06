@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, CalendarRange, CheckSquare2, ChevronDown, FolderPlus, Heart, Image, Images, Link2, LoaderCircle, Package, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, CalendarRange, CheckSquare2, ChevronDown, FolderInput, FolderPlus, Heart, Image, Images, Link2, LoaderCircle, Package, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Album, DownloadJob, Photo, PhotoPage } from '../lib/api';
-import { createDownload, getAlbum, getDownload, listAlbums, listPhotos, setAlbumCover, signDownload, updateAlbum, analysisStatus, setBurstBest } from '../lib/api';
-import { Dialog, Empty, Loading, Note } from './ui';
+import { createDownload, getAlbum, getDownload, listAlbums, listPhotos, movePhotos, setAlbumCover, signDownload, updateAlbum, analysisStatus, setBurstBest } from '../lib/api';
+import { Dialog, Empty, Loading, Note, Select } from './ui';
 import { useLocale, useT } from '../lib/i18n';
 import { usePageTitleScroll, useHeaderBack, useHeaderDownload, useHeaderShare, useHeaderMore } from './HeaderTitleContext';
 import { PhotoGrid, PhotoViewer } from './PhotoGrid';
@@ -132,6 +132,9 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
   const [viewer, setViewer] = useState<number | null>(null);
   const [download, setDownload] = useState(false);
   const [editing, setEditing] = useState(false);
+  // The selection being moved. It is held here rather than inside the dialog so
+  // the dialog closing restores the grid instead of dropping the selection.
+  const [moving, setMoving] = useState<string[] | null>(null);
   const pages = data?.pages ?? [];
   const photos = useMemo(() => {
     // A photo can appear on two pages when an upload finishes between their
@@ -224,6 +227,10 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
       { key: 'all', label: allSelected ? t('photos.deselectAll') : t('photos.selectAll'), icon: CheckSquare2,
         onClick: () => setSelected(allSelected ? new Set() : new Set(photos.map(photo => photo.id))) },
       { key: 'download', label: t('photos.download'), icon: ArrowDownToLine, onClick: () => setDownload(true), disabled: !selected.size },
+      // Moving is the repair for the mistake this page cannot prevent: photos
+      // uploaded into the wrong album. It is offered on the all-photos page too,
+      // where the album is exactly what has to be chosen.
+      ...(guestToken ? [] : [{ key: 'move', label: t('photos.move'), icon: FolderInput, disabled: !selected.size, onClick: () => setMoving([...selected]) }]),
       // A cover is one photo, so this only ever applies to a single selection —
       // but the button stays in the bar and greys out instead of vanishing.
       // Appearing and disappearing as the count crosses one made the bar's width
@@ -234,6 +241,23 @@ export function PhotosPage({ albumID, onUpload, onShare, guestToken = '', guestA
     ]} />}
     {viewer !== null && <PhotoViewer photos={photos} initialIndex={viewer} onClose={() => setViewer(null)} guestToken={guestToken} onSetCover={canSetCover && albumID ? setCover : undefined} onTrash={canTrash ? photo => onTrash?.([photo.id]) : undefined} />}
     {download && targetAlbum && <DownloadDialog albumID={targetAlbum} photoIDs={[...selected]} guestToken={guestToken} onClose={() => setDownload(false)} />}
+    {moving && <MovePhotosDialog ids={moving} currentAlbumID={albumID || ''} onClose={() => setMoving(null)} onDone={(count, skipped, albumName) => {
+      setMoving(null);
+      finishSelection();
+      // "0 moved" means every chosen photo was already in the target. Saying
+      // "0 moved to X" reads like a failure, so it says what actually happened.
+      onToast?.(!count
+        ? t('photos.moveNothing')
+        : skipped
+          ? t('photos.movedSkipped', { count, skipped, album: albumName })
+          : t('photos.moved', { count, album: albumName }));
+      void client.invalidateQueries({ queryKey: ['photos'] });
+      void client.invalidateQueries({ queryKey: ['albums'] });
+      void client.invalidateQueries({ queryKey: ['album'] });
+      // A moved frame can dissolve its burst group, and the burst view toggles are
+      // driven by that count. Without this the toggles outlive the groups.
+      void client.invalidateQueries({ queryKey: ['analysis-status'] });
+    }} />}
     {editing && album && <EditAlbumDialog album={album} onClose={() => setEditing(false)} onSaved={albumSaved} />}
   </div>;
 }
@@ -276,6 +300,61 @@ function EditAlbumDialog({ album, onClose, onSaved }: { album: Album; onClose: (
         <button className="btn btn-primary" disabled={busy || !name.trim() || !changed}>{busy ? <LoaderCircle className="icon animate-spin" /> : <Pencil className="icon" />}{t('common.save')}</button>
       </div>
     </form>
+  </Dialog>;
+}
+
+/**
+ * Chooses the album a selection should belong to and moves it there.
+ *
+ * The current album is left out of the list: picking it would be a no-op that
+ * still looks like a successful move. When there is no other album the dialog
+ * says so instead of showing an empty picker — a person who has just made one
+ * album and put the photos in the wrong place has no destination yet.
+ */
+function MovePhotosDialog({ ids, currentAlbumID, onClose, onDone }: {
+  ids: string[];
+  /** Empty on the all-photos page, where every album is a valid destination. */
+  currentAlbumID: string;
+  onClose: () => void;
+  onDone: (moved: number, skipped: number, albumName: string) => void;
+}) {
+  const t = useT();
+  const { data, isLoading } = useQuery({ queryKey: ['albums'], queryFn: listAlbums });
+  const options = (data?.items || []).filter(album => album.id !== currentAlbumID);
+  const [albumID, setAlbumID] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  // Default to the first other album. Leaving it empty made the picker show an
+  // option while the button next to it stayed disabled — it looked chosen and
+  // was not. With only two albums the choice is already made anyway.
+  const target = albumID || options[0]?.id || '';
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!target || !ids.length) return;
+    setBusy(true); setError('');
+    try {
+      const result = await movePhotos(ids, target);
+      const name = options.find(album => album.id === target)?.name || '';
+      onDone(result.moved, result.skipped, name);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('photos.moveFailed'));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t('photos.moveTitle')} description={t('photos.moveDescription')} onClose={() => { if (!busy) onClose(); }}>
+    {isLoading ? <Loading rows={2} /> : options.length ? <form onSubmit={submit}>
+      <label className="field-label" htmlFor="move-album">{t('photos.moveTarget')}</label>
+      <Select id="move-album" value={target} onChange={setAlbumID} disabled={busy}
+        options={options.map(album => ({ value: album.id, label: album.name }))} />
+      {error && <p className="text-xs text-[#a25142] mt-4">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>{t('common.cancel')}</button>
+        <button className="btn btn-primary" disabled={busy || !target}>{busy ? <LoaderCircle className="icon animate-spin" /> : <FolderInput className="icon" />}{t('photos.moveCount', { count: ids.length })}</button>
+      </div>
+    </form> : <div>
+      <Note>{t('photos.moveNoTarget')}</Note>
+      <div className="dialog-actions"><button type="button" className="btn btn-secondary" onClick={onClose}>{t('common.close')}</button></div>
+    </div>}
   </Dialog>;
 }
 
