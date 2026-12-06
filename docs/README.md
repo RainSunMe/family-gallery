@@ -16,6 +16,8 @@
    - [`10-share-and-invite.md`](./10-share-and-invite.md)：只读分享与家庭邀请链接的权限模型。
    - [`11-ai-analysis.md`](./11-ai-analysis.md)：可选分析模块（连拍选优 / 人脸 / 标签）
      的集成接口、主库与 worker 的数据划分、合并语义与冷启动。
+   - [`12-move-photos.md`](./12-move-photos.md)：把照片移到另一个相册（零拷贝、
+     去重键与封面、连拍分组的修复）。
 4. [`screenshots/`](./screenshots/)：README 使用的截图素材与规格说明。
 
 ## 历史档案（迁移前，仅供追溯）
