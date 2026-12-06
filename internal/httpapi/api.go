@@ -96,6 +96,10 @@ func (a *API) Routes() http.Handler {
 		r.Get("/albums/{albumID}/photos", a.listPhotos)
 		r.Get("/photos", a.listPhotos)
 		r.Post("/media/sign-read", a.signRead)
+		// Moving is a correction, not a deletion: the photos stay live the whole
+		// time and no object is rewritten. It is open to every family session,
+		// like moving photos into the trash and restoring them.
+		r.Post("/photos/move", a.movePhotos)
 		r.Post("/photos/trash", a.trashPhotos)
 		r.Get("/trash", a.listTrash)
 		r.Post("/trash/restore", a.restorePhotos)
