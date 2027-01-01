@@ -21,7 +21,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/worker ./cmd/worker
 
-FROM alpine:3.24
+FROM alpine:3.25
 # CA certificates are required: the worker speaks HTTPS to the gallery and to
 # the bucket. tzdata keeps capture timestamps readable in logs.
 RUN apk add --no-cache ca-certificates tzdata \
